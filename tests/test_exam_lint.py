@@ -167,3 +167,25 @@ def test_circled_syllables_are_markers_too():
     assert lint.marks("㉮와 ㉰") == ["㉮", "㉰"]
     q = _q(13, "", ["㉮", "㉯", "㉰", "㉱"], intro="")
     assert "marker_missing" in dict(lint.check_question(q))
+
+
+def test_exam_cards_carry_the_sheet_number():
+    """카드 머리가 목록 순서(Q07)였다 — 기출은 시험지 번호를 단다."""
+    from app.views import quiz_view as qv
+    assert qv.card_label(7, {"qid": "2019-1-12"}) == "12번"
+    assert qv.card_label(7, {"qid": "74151"}) == "Q07"
+    assert qv.card_label(2, {"qid": "2019-1-12-v1"}) == "Q02"   # 변형은 순서
+
+
+def test_exam_banks_are_shown_in_sheet_order(tmp_path):
+    import json
+
+    from quiz_page import collect_banks
+    bank = {"course": "C", "seq": 20191, "name": "2019-1", "exam": {"year": 2019},
+            "questions": [{"qid": f"2019-1-{n:02d}", "question": "q",
+                           "options": [{"no": 1, "text": "a"}]}
+                          for n in (3, 1, 2)]}
+    (tmp_path / "C_기출2019-1.json").write_text(json.dumps(bank),
+                                                encoding="utf-8")
+    got = collect_banks(tmp_path)[0]["questions"]
+    assert [q["qid"] for q in got] == ["2019-1-01", "2019-1-02", "2019-1-03"]

@@ -102,8 +102,12 @@ def _image_tag(path) -> str:
 
 def _question_html(num: int, q: dict, quiz_dir=None) -> str:
     parts = [f'<div class="q"><div class="qhead"><b>{num}.</b>']
-    src = " · ".join(str(x) for x in (q.get("bank_name"), q.get("source"))
-                     if x)
+    from quiz_page import sheet_no
+    n = sheet_no(q)
+    # 강별로 모으면 PDF 번호는 차례대로 매기지만, 기출은 시험지 번호도 적는다
+    src = " · ".join(str(x) for x in (q.get("bank_name"),
+                                       f"{n}번" if n is not None else None,
+                                       q.get("source")) if x)
     if src:
         parts.append(f'<span class="src">{escape(src)}</span>')
     parts.append("</div>")

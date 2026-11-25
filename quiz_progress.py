@@ -149,7 +149,8 @@ def sort_key(rec, now=None) -> tuple:
 def pick(questions, progress, bank, mode: str = "all", now=None) -> list:
     """모드에 맞춰 문항을 걸러 **출제 순서대로** 돌려준다.
 
-    all   : 전부(틀린 것부터)
+    all   : 전부 — **원래 차례 그대로**(기출이면 시험지 번호 순). 틀린 것부터
+            앞으로 당겼더니 시험지 앞쪽 문항이 뒤로 밀려 번호가 어긋나 보였다
     wrong : 틀린 채로 남아 있는 것만
     due   : 지금 볼 때가 된 것(안 푼 것·틀린 것·간격이 찬 것)
     new   : 아직 한 번도 안 푼 것만
@@ -163,7 +164,8 @@ def pick(questions, progress, bank, mode: str = "all", now=None) -> list:
         rows = [(q, r) for q, r in rows if group_of(r, now) == GROUP_NEW]
     elif mode == "due":
         rows = [(q, r) for q, r in rows if group_of(r, now) != GROUP_LATER]
-    rows.sort(key=lambda x: sort_key(x[1], now))
+    if mode != "all":
+        rows.sort(key=lambda x: sort_key(x[1], now))
     return [q for q, _ in rows]
 
 

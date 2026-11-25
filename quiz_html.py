@@ -29,6 +29,13 @@ from ui_theme import (
 )
 
 
+def _label(num, q) -> str:
+    """번호 — 기출은 시험지 번호('12번'), 나머지는 목록 순서."""
+    from quiz_page import sheet_no
+    n = sheet_no(q)
+    return f"{n}번" if n is not None else f"Q{num:02d}"
+
+
 def _render_option(o: dict) -> str:
     no = o.get("no")
     return (f'<button class="opt" data-no="{_escattr(no)}">'
@@ -87,7 +94,7 @@ def _render_card(num: int, q: dict, course: str = "") -> str:
         f'data-answer-no="{ans_attr}" data-answer-nos="{nos_attr}" '
         f'data-lecture="{_escattr(lec or "")}" '
         f'data-course="{_escattr(course or q.get("bank_course") or "")}">'
-        f'<div class="q-head"><span class="qnum">Q{num:02d}</span>'
+        f'<div class="q-head"><span class="qnum">{_label(num, q)}</span>'
         f'<span class="q-tags">{lec_html}{src_html}{badge_html}</span></div>'
         f'{intro_html}'
         f'<div class="q-text">{_esc(q.get("question"))}</div>'

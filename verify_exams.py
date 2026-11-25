@@ -40,6 +40,7 @@ except Exception:  # noqa: BLE001 - 콘솔이 없어도 돈다
 
 import exam_bank as eb
 import exam_files as xf
+import exam_regrade as rg
 import exam_verify as ev
 import fetch_exam_figures as fx
 import quiz_progress as qp
@@ -235,25 +236,31 @@ def main(argv=None) -> int:
         other_ids = []          # 아예 다른 문제로 바뀐 것
         extras = [new_by_no[n] for n, (act, _w, _p) in plan.items()
                   if act == "extra" and new_by_no.get(n)]
-        if a.fix and (counts["fix"] or extras):
+        if a.fix and (counts["fix"] or counts["flag"] or extras):
             if backup_dir is None:
                 backup_dir = backup([p for p, _b in banks] + [prog_path],
                                     quiz_dir)
                 _log(f"   백업: {backup_dir}")
-            qs = []
-            for q in bank.get("questions") or []:
-                n = ev.q_no(q)
-                act, _why, put = plan.get(n, ("", "", None))
-                if act == "fix" and put:
-                    # 물음·보기가 같으면 같은 문제다 — 코드·지문만 바로잡고
-                    # 강 번호와 풀이 기록은 지킨다.
-                    same = ev.same_problem(q, put)
-                    qs.append(ev.apply_fix(q, put, same=same))
-                    fixed_ids.append(q.get("qid"))
-                    if not same:
-                        other_ids.append(q.get("qid"))
-                else:
-                    qs.append(q)
+            # ⚠️ 쪽 전체를 다시 읽은 글로 덮어쓰지 않는다. 그 글은 작은 표시(㉠~㉥)
+            #    를 놓치거나 줄표(-----)까지 옮겨, 문항만 잘라 두 번 읽어 고쳐 둔
+            #    문항(2019-1 12~14번)을 도로 망칠 뻔했다. 다르다고 나온 문항은
+            #    exam_regrade 로 — 그 문항만 잘라 두 번 읽어 같을 때만 고치고,
+            #    갈리면 원본 그림으로 낸다.
+            redo = {str(q.get("qid")) for q in bank.get("questions") or []
+                    if plan.get(ev.q_no(q), ("",))[0] in ("fix", "flag")}
+            if redo:
+                before = {str(q.get("qid")): dict(q)
+                          for q in bank.get("questions") or []}
+                res = rg.regrade_bank(client, bank, pdf, quiz_dir, only=redo,
+                                      on_event=_log)
+                fixed_ids += res.get("fixed", [])
+                # 내용이 실제로 바뀐 문항의 풀이 기록만 버린다
+                other_ids += [str(q.get("qid"))
+                              for q in bank.get("questions") or []
+                              if str(q.get("qid")) in redo
+                              and rg.signature(q) != rg.signature(
+                                  before.get(str(q.get("qid"))))]
+            qs = list(bank.get("questions") or [])
             if extras:
                 # 빠진 문항은 다시 읽은 것으로 채우고, 정답표가 있으면 붙인다
                 spot = xf.answer_spots(work, course).get((year, term))

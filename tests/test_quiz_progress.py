@@ -104,8 +104,11 @@ def test_pick_orders_wrong_then_new_then_review():
         qp.record_key(b, "a"): qp.mark(None, True, NOW),        # 나중에
         qp.record_key(b, "c"): qp.mark(None, False, NOW),       # 틀림 → 먼저
     }                                                           # b 는 새 문항
+    # '전체' 는 원래(시험지) 차례 그대로 — 앞쪽 문항이 뒤로 밀리면 번호가
+    # 어긋나 보였다. 틀린 것부터는 '복습할 것' 의 몫이다.
     assert [q["qid"] for q in qp.pick(qs, prog, b, "all", NOW)] == \
-        ["c", "b", "a"]
+        ["a", "b", "c"]
+    assert [q["qid"] for q in qp.pick(qs, prog, b, "due", NOW)] == ["c", "b"]
 
 
 def test_pick_wrong_mode_keeps_only_misses():
@@ -257,8 +260,8 @@ def test_answering_is_written_to_disk(tmp_path):
     assert rec["tries"] == 1 and rec["last_ok"] is False
 
 
-def test_a_missed_question_comes_back_first(tmp_path):
-    """다시 열면 틀린 문항이 맨 앞에 온다 — 반복 학습의 핵심."""
+def test_the_full_list_keeps_its_order_after_a_miss(tmp_path):
+    """다시 열어도 '전체' 는 원래 차례 — 틀린 문항을 앞으로 당기지 않는다."""
     from app.views.quiz_view import build_quiz_view
     d = _quiz_dir(tmp_path)
     v1 = build_quiz_view(quiz_dir=d)
@@ -270,7 +273,7 @@ def test_a_missed_question_comes_back_first(tmp_path):
     v2 = build_quiz_view(quiz_dir=d)          # 앱을 다시 켠 셈
     first = next(c.value for c in _walk(v2)
                  if isinstance(c, ft.Text) and str(c.value or "").startswith("문항"))
-    assert first == "문항 3"
+    assert first == "문항 1"
 
 
 def test_wrong_only_mode_shows_just_the_misses(tmp_path):

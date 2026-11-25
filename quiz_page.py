@@ -31,6 +31,18 @@ def drop_suspect(bank) -> dict:
     return {**bank, "questions": qs}
 
 
+def sheet_no(q):
+    """기출 문항의 시험지 번호('2019-1-12' → 12). 기출이 아니면 None."""
+    import re
+    m = re.fullmatch(r"(?:19|20)\d{2}-[12]-(\d{1,3})", str((q or {}).get("qid") or ""))
+    return int(m.group(1)) if m else None
+
+
+def sheet_order(q):
+    n = sheet_no(q)
+    return (0, n) if n is not None else (1, 0)
+
+
 def collect_banks(quiz_dir) -> list:
     """퀴즈 폴더의 *.json 은행을 로드해 (과목, 차시) 순으로 정렬. 빈 강은 제외."""
     d = Path(quiz_dir)
@@ -39,6 +51,10 @@ def collect_banks(quiz_dir) -> list:
     banks = []
     for p in sorted(d.glob("*.json")):
         b = drop_suspect(load_bank(p))
+        if b.get("exam") and b.get("questions"):
+            # 기출은 **시험지 번호 순**으로 — 파일에 담긴 차례(채워 넣은 문항이
+            # 뒤에 붙는 등)가 아니라 시험지와 같은 차례로 보여야 한다
+            b = {**b, "questions": sorted(b["questions"], key=sheet_order)}
         if b.get("questions"):
             banks.append(b)
     # 과목 안에서 **강의 퀴즈가 먼저, 기출이 나중**. 기출의 seq 는 연도를 눌러

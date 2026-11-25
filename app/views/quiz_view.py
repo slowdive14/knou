@@ -157,6 +157,17 @@ def retry_hint(again: str) -> str:
         return again
 
 
+def card_label(num: int, q) -> str:
+    """카드 머리 번호 — 기출은 **시험지 번호**('12번'), 나머지는 목록 순서.
+
+    목록 순서(Q07)를 기출에 붙이면 시험지 12번이 7번째 칸에 와 있을 때 번호가
+    어긋나 보인다.
+    """
+    from quiz_page import sheet_no
+    n = sheet_no(q)
+    return f"{n}번" if n is not None else f"Q{num:02d}"
+
+
 def answer_line(q, numbers_only: bool = False) -> str:
     """정답 줄 — 원본 그림으로 내는 문항은 번호만(옮긴 보기 글은 믿을 수 없다)."""
     if not numbers_only:
@@ -904,8 +915,9 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
 
         # 모아보기 중에는 이 문항이 어느 회차에서 왔는지도 알려준다
         # ('2019 기출' 인지 '형성평가' 인지에 따라 무게가 다르다).
-        head = [ft.Text(f"Q{num:02d}", size=13, weight=ft.FontWeight.BOLD,
-                        color=MINT, font_family="Consolas", expand=True)]
+        head = [ft.Text(card_label(num, q), size=13,
+                        weight=ft.FontWeight.BOLD, color=MINT,
+                        font_family="Consolas", expand=True)]
         head += lecture_chip(q)
         # 이 문항을 전에 몇 번 풀었는지 — 안 푼 것과 여러 번 본 것이 갈린다.
         head += tries_chip(q, st["prog"].get(qp.key_for(_cur_bank(), q)))
@@ -1261,7 +1273,7 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
 
     # 반복 학습의 핵심 — '오답만' 을 눌러 틀린 것만 다시 푼다.
     mode_btns = {
-        "all": ft.OutlinedButton("전체", tooltip="틀린 것부터 차례로"),
+        "all": ft.OutlinedButton("전체", tooltip="시험지(원래) 순서대로"),
         "wrong": ft.OutlinedButton("오답만", tooltip="아직 못 맞힌 문항만"),
         "new": ft.OutlinedButton("안 푼 것만",
                                  tooltip="아직 한 번도 풀지 않은 문항만"),
