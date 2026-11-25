@@ -90,6 +90,66 @@ def repair_bank(client, path: Path, bank: dict, pdf, quiz_dir: Path,
     return res
 
 
+def recrop_all(course=None, year=None) -> int:
+    """잘라 둔 원본 그림을 새 자르기 규칙으로 다시 만들고, 원본 그림으로 내던
+    문항은 다시 두 번 읽어 본다(지문이 빠진 채 읽어 갈렸을 수 있다)."""
+    import quiz_intro as qi
+    from config import load_config
+    from quiz_page import default_quiz_paths
+    cfg = load_config()
+    quiz_dir = Path(default_quiz_paths(cfg)[0])
+    work = Path(cfg.downloads_dir) / "_기출"
+    client = fx.gemini_client()
+    if client is None:
+        _log("■ Gemini 키를 읽지 못했습니다.")
+        return 1
+    prog_path = qp.progress_path(quiz_dir)
+    prog = qp.load(prog_path)
+    backup = quiz_dir / BACKUP_DIR / datetime.now().strftime(
+        "다시자르기-%Y%m%d-%H%M%S")
+    backup.mkdir(parents=True, exist_ok=True)
+    pdfs: dict = {}
+    done = {"recut": 0, "fixed": 0, "image": 0}
+    for p, d in fx.exam_banks(quiz_dir, course):
+        if lint.is_variant(d) or (year and fx.bank_key(d)[0] != year):
+            continue
+        have = [q for q in d.get("questions") or [] if q.get(rg.SHEET_FIELD)]
+        if not have:
+            continue
+        c = str(d.get("course") or "")
+        if c not in pdfs:
+            pdfs[c] = fx.usable_pdfs(work, c, client, _log)
+        got = pdfs[c].get(fx.bank_key(d))
+        if got is None:
+            continue
+        _log(f"■ {c} {d.get('name')}")
+        shutil.copy2(p, backup / p.name)
+        pages = rg.question_boxes(client, got[0], _log)
+        for q in have:
+            png, _where = rg.crop_question(got[0], pages, lint.q_no(q))
+            if png:
+                qi.save_image(quiz_dir, q[rg.SHEET_FIELD], png)
+                done["recut"] += 1
+        image = {str(q.get("qid")) for q in have
+                 if str(q.get(rg.TRUST_FIELD) or "") == "image"}
+        if image:
+            before = {str(q.get("qid")): dict(q) for q in d["questions"]}
+            res = rg.regrade_bank(client, d, got[0], quiz_dir, only=image,
+                                  on_event=_log)
+            drop_records(prog, d, before, d["questions"])
+            done["fixed"] += len(res["fixed"])
+            done["image"] += len(res["image"])
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
+                       encoding="utf-8")
+        tmp.replace(p)
+    qp.save(prog_path, prog)
+    _log(f"\n■ 다시 자른 그림 {done['recut']} · 다시 읽어 고침 {done['fixed']}"
+         f" · 그대로 원본 그림 {done['image']}")
+    _log(f"   되돌리려면: {backup}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="기출 규칙 검사와 의심 문항 바로잡기")
     ap.add_argument("--course", help="이 과목만")
@@ -97,7 +157,12 @@ def main(argv=None) -> int:
     ap.add_argument("--dry", action="store_true", help="검사만 하고 고치지 않는다")
     ap.add_argument("--retry", action="store_true",
                     help="원본 그림으로 내기로 한 문항도 다시 읽어 본다")
+    ap.add_argument("--recrop", action="store_true",
+                    help="잘라 둔 원본 그림을 모두 다시 자르고, 원본 그림으로 "
+                         "내던 문항은 다시 두 번 읽어 본다")
     a = ap.parse_args(argv)
+    if a.recrop:
+        return recrop_all(a.course, a.year)
 
     from config import load_config
     from quiz_page import default_quiz_paths

@@ -189,3 +189,18 @@ def test_exam_banks_are_shown_in_sheet_order(tmp_path):
                                                 encoding="utf-8")
     got = collect_banks(tmp_path)[0]["questions"]
     assert [q["qid"] for q in got] == ["2019-1-01", "2019-1-02", "2019-1-03"]
+
+
+def test_a_passage_on_the_previous_page_is_found():
+    """2014-1 C 12·13번: 지문 (11~13) 은 앞 쪽 오른쪽 단 맨 아래에 있었다."""
+    pages = {0: {"q": {11: (40, 100, 340, 160)},
+                 "shared": [(11, 13, (374, 718, 688, 930))]},
+             1: {"q": {12: (40, 60, 340, 120), 13: (40, 130, 340, 190)},
+                 "shared": []}}
+    rects = rg.crop_rects(12, pages[1], 728, 1031)
+    assert rg.passage_elsewhere(12, pages, 1, rects) == (0, (374, 718, 688, 930))
+    assert rg.passage_elsewhere(20, pages, 1, rects) is None
+    same = {0: {"q": {12: (40, 300, 340, 360)},
+                "shared": [(12, 14, (40, 100, 340, 290))]}}
+    rects = rg.crop_rects(12, same[0], 728, 1031)
+    assert rg.passage_elsewhere(12, same, 0, rects) is None   # 이미 붙어 있다

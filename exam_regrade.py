@@ -242,10 +242,39 @@ def question_boxes(client, pdf, on_event=None) -> dict:
     return out
 
 
+def passage_elsewhere(no, pages: dict, page_no: int, rects) -> tuple | None:
+    """그 문항이 쓰는 지문이 **다른 단이나 앞 쪽**에 있으면 (쪽, 네모) — 없으면 None.
+
+    2014-1 C프로그래밍 12·13번: '※ (11~13)' 지문은 앞 쪽 오른쪽 단 맨 아래,
+    문항은 다음 쪽에 있었다. 문항 자리만 자르면 프로그램 없는 물음만 남는다.
+    """
+    for pg, boxes in sorted(pages.items()):
+        for lo, hi, sb in boxes.get("shared") or []:
+            if not lo <= no <= hi:
+                continue
+            inside = pg == page_no and any(
+                r[1] - 1 <= sb[1] <= r[3] for r in rects)
+            if not inside:
+                return pg, sb
+    return None
+
+
+def _passage_rect(sb, boxes, width: float, height: float):
+    """지문 자리 — 지문 위에서 같은 단 다음 문항 위 바로 앞까지(없으면 쪽 끝)."""
+    col = _column(sb, width)
+    cx0, cx1 = ((8.0, width / 2 - 4) if col == 0 else
+                (width / 2 + 4, width - 8.0) if col == 1 else (8.0, width - 8))
+    after = [b[1] for _n, b in (boxes.get("q") or {}).items()
+             if _column(b, width) == col and b[1] > sb[1] + 5]
+    end = (min(after) - NEXT_GAP) if after else min(height, sb[3] + BOTTOM_PAD)
+    return (cx0, max(0.0, sb[1] - TOP_PAD), cx1, max(end, sb[3]))
+
+
 def crop_question(pdf, pages: dict, no: int):
     """그 문항을 잘라 낸 PNG bytes 와 (쪽, 네모들) — 못 찾으면 (b'', None).
 
-    지문을 따로 잘랐으면 지문 → 문항 차례로 위아래로 이어 붙인다.
+    지문을 따로 잘랐으면 지문 → 문항 차례로 위아래로 이어 붙인다. 지문이 다른
+    단·앞 쪽에 있어도 찾아 붙인다.
     """
     import io
 
@@ -253,21 +282,31 @@ def crop_question(pdf, pages: dict, no: int):
     from PIL import Image
 
     fitz = ef._fitz()
+
+    def render(doc, pg, rect):
+        page = doc[pg]
+        clip = fitz.Rect(*rect) & page.rect
+        pix = page.get_pixmap(matrix=fitz.Matrix(CROP_ZOOM, CROP_ZOOM),
+                              clip=clip)
+        return Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
+
     for page_no, boxes in sorted(pages.items()):
         if no not in boxes.get("q", {}):
             continue
         with fitz.open(pdf) as doc:
             page = doc[page_no]
-            rects = crop_rects(no, boxes, page.rect.width, page.rect.height)
+            w, h = page.rect.width, page.rect.height
+            rects = crop_rects(no, boxes, w, h)
             if not rects:
                 continue
             parts = []
-            for r in rects:
-                clip = fitz.Rect(*r) & page.rect
-                pix = page.get_pixmap(
-                    matrix=fitz.Matrix(CROP_ZOOM, CROP_ZOOM), clip=clip)
-                parts.append(Image.open(io.BytesIO(pix.tobytes("png")))
-                             .convert("RGB"))
+            far = passage_elsewhere(no, pages, page_no, rects)
+            if far is not None:
+                fpg, sb = far
+                fp = doc[fpg]
+                parts.append(render(doc, fpg, _passage_rect(
+                    sb, pages.get(fpg) or {}, fp.rect.width, fp.rect.height)))
+            parts += [render(doc, page_no, r) for r in rects]
         width = max(im.width for im in parts)
         sheet = Image.new("RGB", (width, sum(im.height for im in parts)),
                           "white")
