@@ -157,6 +157,44 @@ def retry_hint(again: str) -> str:
         return again
 
 
+def answer_line(q, numbers_only: bool = False) -> str:
+    """정답 줄 — 원본 그림으로 내는 문항은 번호만(옮긴 보기 글은 믿을 수 없다)."""
+    if not numbers_only:
+        return answer_text(q)
+    nos = correct_nos(q)
+    return ("정답: " + ", ".join(f"{n}번" for n in nos)) if nos else "정답 정보 없음"
+
+
+def sheet_file(q, quiz_dir):
+    """이 문항의 원본 시험지 그림(잘라 둔 것) 경로 — 없으면 None."""
+    import exam_regrade as rg
+    name = str((q or {}).get(rg.SHEET_FIELD) or "").strip()
+    p = qi.image_path(quiz_dir, name) if (name and quiz_dir) else None
+    return p if (p is not None and p.exists()) else None
+
+
+def image_only(q, quiz_dir) -> bool:
+    """글을 믿지 않고 원본 그림으로만 내는 문항인가(그림이 있어야 한다)."""
+    import exam_regrade as rg
+    return (str((q or {}).get(rg.TRUST_FIELD) or "") == "image"
+            and sheet_file(q, quiz_dir) is not None)
+
+
+def doubt_text(q) -> str:
+    """기출 문항이 규칙 검사에 걸리면 경고 문구('' 면 문제없음).
+
+    은행을 바로잡기 전에도 화면에서 알 수 있게, 그릴 때마다 가볍게 다시 본다.
+    """
+    if str((q or {}).get("source") or "") != "기출":
+        return ""
+    import exam_lint as lint
+    probs = lint.check_question(q)
+    if not probs:
+        return ""
+    return ("⚠️ 원본과 다르게 옮겨졌을 수 있는 문항입니다 — "
+            + probs[0][1] + ". 위 '기출 원본' 줄의 [시험지]로 확인하세요.")
+
+
 def explanation_scrolls(text) -> bool:
     """이 해설은 자기 상자 안에서 굴려야 하는가.
 
@@ -327,7 +365,9 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
           "fold": fold_head(getattr(page, "width", None),
                             getattr(page, "height", None)),
           # 기출 원본 — 과목마다 한 번만 훑는다(정답표 HWP 를 열어 읽는다)
-          "terms": {}}
+          "terms": {},
+          # 원본 시험지 그림을 펼쳐 둔 문항
+          "sheets": set()}
 
     title = ft.Text("강의 퀴즈", size=26, weight=ft.FontWeight.BOLD)
     sub = ft.Text("", size=13, color=MUTE)
@@ -840,7 +880,9 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
                         alignment=ft.Alignment.CENTER,
                         bgcolor=badge_bg or ft.Colors.with_opacity(
                             .08, ft.Colors.ON_SURFACE)),
-                    ft.Text(str(o.get("text") or ""), size=14, expand=True),
+                    ft.Text("" if image_only(q, quiz_dir)
+                            else str(o.get("text") or ""), size=14,
+                            expand=True),
                 ],
                 spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
@@ -876,6 +918,15 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
         # '다음 프로그램의 실행결과는?' 같은 문항을 아예 풀 수 없다.
         # 형성평가 지문은 코드가 **그림**인 경우가 있다 — 글자로 옮기면 한 글자만
         # 어긋나도 정답이 달라지므로 화면에 있던 그림 그대로 건다.
+        sheet = sheet_file(q, quiz_dir)
+        if image_only(q, quiz_dir):
+            # 글로 옮긴 것을 믿을 수 없는 문항 — 원본 시험지 그림이 곧 문제다
+            items.append(ft.Text("원본 시험지 그대로 냅니다(글로 옮긴 내용이 "
+                                 "원본과 달라 쓰지 않습니다).", size=11,
+                                 color=MUTE))
+            items.append(_sheet_image(sheet))
+            items += [_option_button(q, o) for o in (q.get("options") or [])]
+            return _finish_card(q, items, opened, toggle)
         img = qi.intro_file(q, quiz_dir)
         if img is not None:
             items.append(ft.Container(
@@ -906,13 +957,45 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
         if code and q.get("source") == "기출변형" and not q.get("verified"):
             items.append(ft.Text("⚠️ 실행으로 확인하지 못한 문제입니다", size=11,
                                  color=ROSE))
+        doubt = doubt_text(q)
+        if doubt:
+            items.append(ft.Text(doubt, size=11, color=ROSE))
+        if sheet is not None:
+            # 바로잡은 문항도 원본을 곧바로 대 볼 수 있게
+            shown = qid in st["sheets"]
+
+            def flip(_e, k=qid):
+                if k in st["sheets"]:
+                    st["sheets"].discard(k)
+                else:
+                    st["sheets"].add(k)
+                _render_cards()
+
+            items.append(ft.TextButton(
+                "원본 시험지 닫기" if shown else "원본 시험지 보기",
+                icon=ft.Icons.IMAGE_OUTLINED, on_click=flip,
+                style=ft.ButtonStyle(color=MUTE)))
+            if shown:
+                items.append(_sheet_image(sheet))
         items += [_option_button(q, o) for o in (q.get("options") or [])]
+        return _finish_card(q, items, opened, toggle)
+
+    def _sheet_image(path) -> ft.Control:
+        return ft.Container(
+            content=ft.Image(src=str(path), width=INTRO_IMAGE_WIDTH,
+                             fit=ft.BoxFit.CONTAIN),
+            bgcolor="#ffffff", padding=8, border_radius=8,
+            border=ft.Border.all(1, ft.Colors.with_opacity(
+                .10, ft.Colors.ON_SURFACE)))
+
+    def _finish_card(q, items, opened, toggle) -> ft.Control:
+        qid = q.get("qid")
         items.append(ft.TextButton(
             "정답 숨기기" if opened else "정답 보기",
             icon=ft.Icons.VISIBILITY_OFF if opened else ft.Icons.VISIBILITY,
             on_click=toggle, style=ft.ButtonStyle(color=MINT)))
         if opened:
-            box = [ft.Text(answer_text(q), size=13,
+            box = [ft.Text(answer_line(q, image_only(q, quiz_dir)), size=13,
                            weight=ft.FontWeight.BOLD, color=MINT)]
             expl = str(q.get("explanation") or "").strip()
             if expl and explanation_scrolls(expl):

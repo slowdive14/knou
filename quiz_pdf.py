@@ -107,6 +107,13 @@ def _question_html(num: int, q: dict, quiz_dir=None) -> str:
     if src:
         parts.append(f'<span class="src">{escape(src)}</span>')
     parts.append("</div>")
+    sheet = _sheet_path(q, quiz_dir)
+    if sheet is not None and str(q.get("trust") or "") == "image":
+        # 글로 옮긴 것을 믿을 수 없는 문항 — 원본 시험지 그림이 곧 문제다
+        parts.append(_image_tag(sheet))
+        parts.append('<div class="src">원본 시험지 그대로(옮긴 글은 쓰지 않음)'
+                     '</div></div>')
+        return "".join(parts)
     img = qi.intro_file(q, quiz_dir)
     if img is not None:
         parts.append(_image_tag(img))
@@ -129,10 +136,21 @@ def _question_html(num: int, q: dict, quiz_dir=None) -> str:
     return "".join(parts)
 
 
+def _sheet_path(q, quiz_dir):
+    """잘라 둔 원본 시험지 그림(없으면 None)."""
+    name = str((q or {}).get("sheet_image") or "").strip()
+    p = qi.image_path(quiz_dir, name) if (name and quiz_dir) else None
+    return p if (p is not None and p.exists()) else None
+
+
 def _answer_html(num: int, q: dict) -> str:
     expl = str(q.get("explanation") or "").strip()
     body = f'<div class="expl">{escape(expl)}</div>' if expl else ""
-    return (f'<div class="a"><b>{num}.</b> {escape(answer_line(q))}'
+    line = answer_line(q)
+    if str(q.get("trust") or "") == "image":
+        nos = correct_nos(q)        # 옮긴 보기 글은 믿을 수 없다 — 번호만
+        line = ("정답 " + " · ".join(mark(n) for n in nos)) if nos else line
+    return (f'<div class="a"><b>{num}.</b> {escape(line)}'
             f"{body}</div>")
 
 

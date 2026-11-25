@@ -86,3 +86,13 @@ def test_no_questions_means_no_pdf(tmp_path):
 def test_an_ai_answer_is_labelled_in_the_pdf():
     assert qp.answer_line(_q("a", 1, answer_by="AI")).startswith(
         "AI 풀이 답(공식 정답 아님) ②")
+
+
+def test_an_image_only_question_prints_the_original_sheet(tmp_path):
+    """글로 옮긴 것을 믿을 수 없는 문항은 원본 시험지 그림으로 싣는다."""
+    (tmp_path / "지문").mkdir()
+    (tmp_path / "지문" / "원본.png").write_bytes(b"\x89PNG fake")
+    q = _q("a", 1, "틀리게 옮긴 물음", trust="image", sheet_image="원본.png")
+    html = qp.build_html("C", [(1, "", [q])], quiz_dir=tmp_path)
+    assert "data:image/png;base64," in html and "틀리게 옮긴 물음" not in html
+    assert "정답 ②" in html and "보기2" not in html.split('class="answers"')[1]

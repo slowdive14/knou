@@ -129,7 +129,20 @@ def similar(a, b) -> float:
        나온다. 바로 이번 오류를 놓치게 된다. 그래서 칸마다 따로 견주고
        가장 낮은 값을 쓴다 — 보기도 한 줄씩 따로 본다('400, 618' 과
        '400, 300' 은 다른 보기다).
+
+    ⚠️ ㉠·(가) 같은 **표시**는 비율로 견주면 안 된다. 다듬을 때 기호가
+       빠져 '㉡' 과 '㉠' 이 똑같이 빈 글이 되고, 상자 줄 끝의 표시 하나가
+       달라도 전체 비율은 거의 그대로다. 2019-1 C프로그래밍 12번(보기
+       '㉡㉢㉣㉤' → '㉠㉡㉢㉣', 상자 표시 대부분 빠짐)이 그래서 '같다' 로
+       빠져나갔다. 표시는 종류와 자리까지 **똑같아야** 같다.
     """
+    import exam_lint as lint
+
+    if (lint.mark_lines(a.get("code")) != lint.mark_lines(b.get("code"))
+            or [lint.marks(o.get("text")) for o in (a.get("options") or [])]
+            != [lint.marks(o.get("text")) for o in (b.get("options") or [])]
+            or lint.marks(a.get("intro")) != lint.marks(b.get("intro"))):
+        return 0.0
     a, b = tidy(a), tidy(b)
     parts = [_ratio(a.get("question"), b.get("question")),
              _ratio(a.get("code"), b.get("code"))]

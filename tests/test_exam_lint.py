@@ -1,0 +1,169 @@
+"""exam_lint · exam_regrade — 기출 옮겨 적기 오류를 규칙으로 잡고 바로잡는 로직.
+
+2019-1 C프로그래밍 12~14번: 한 코드 상자를 함께 쓰는데 줄 끝 ㉠~㉥ 표시가
+문항마다 달랐고(12번은 ㉤·㉥ 두 개뿐), 보기 '㉡ ㉢ ㉣ ㉤' 이 '㉠ ㉡ ㉢ ㉣' 로
+바뀌어 정답 번호가 엉뚱한 줄을 가리켰다. 바로잡기(verify)는 90% 같으면
+같다고 보아 이것을 놓쳤다.
+"""
+from __future__ import annotations
+
+import exam_lint as lint
+import exam_regrade as rg
+import exam_verify as ev
+
+GOOD_BOX = ("#include <stdio.h> ㉠\nvoid display_line(void); ㉡\n"
+            "void main() {\n    display_line(); ㉢\n}\n"
+            "/* print asterisk line */ ㉣\nvoid display_line(void) { ㉤\n"
+            "    int counter; ㉥\n}")
+BAD_BOX = ("#include <stdio.h>\nvoid display_line(void);\n"
+           "void main() {\n    display_line();\n}\n"
+           "/* print asterisk line */ ㉤\nvoid display_line(void) { ㉥\n"
+           "    int counter;\n}")
+INTRO = "※ (12~14) 다음과 같은 프로그램이 있을 때 물음에 답하시오."
+
+
+def _q(no, code, opts, intro=INTRO, **kw):
+    q = {"qid": f"2019-1-{no:02d}", "source": "기출", "question": "위에서 …",
+         "code": code, "intro": intro,
+         "options": [{"no": i + 1, "text": t} for i, t in enumerate(opts)]}
+    q.update(kw)
+    return q
+
+
+def test_markers_are_read_with_their_kind():
+    assert lint.marks("a ㉠ b (가) c [나] d ( 다 )") == ["㉠", "(가)", "[나]",
+                                                       "(다)"]
+    assert lint.marks("(은) 과 [는] 은 표시가 아니다") == []
+
+
+def test_options_that_pick_markers_are_told_apart_from_content_options():
+    assert lint.option_marks(_q(12, "", ["㉡", "㉢", "㉣", "㉤"])) == [
+        "㉡", "㉢", "㉣", "㉤"]
+    assert lint.option_marks(_q(12, "", ["(가) 자료형, (나) 프로그램",
+                                         "b", "c", "d"])) == []
+
+
+def test_the_2019_1_question_12_is_caught():
+    probs = dict(lint.check_question(_q(12, BAD_BOX, ["㉠", "㉡", "㉢", "㉣"])))
+    assert "marker_missing" in probs and "marker_order" in probs
+
+
+def test_a_faithful_question_passes():
+    assert lint.check_question(_q(12, GOOD_BOX, ["㉡", "㉢", "㉣", "㉤"])) == []
+
+
+def test_questions_sharing_a_box_must_carry_the_same_markers():
+    bank = {"questions": [_q(12, GOOD_BOX, ["㉡", "㉢", "㉣", "㉤"]),
+                          _q(13, BAD_BOX.replace("㉤", "㉣").replace("㉥", "㉤"),
+                             ["㉠", "㉡", "㉤", "㉥"])]}
+    got = lint.check_bank(bank)
+    assert any(k == "shared_box" for k, _w in got["2019-1-12"])
+    assert any(k == "shared_box" for k, _w in got["2019-1-13"])
+
+
+def test_an_intro_range_must_hold_the_question_number():
+    """자료구조 2012-2: (31~35) 지문이 30번에 붙어 있었다."""
+    probs = dict(lint.check_question(_q(30, "", ["a", "b", "c", "d"],
+                                        intro="※ (31~35) 다음 …")))
+    assert "intro_range" in probs
+
+
+def test_repeated_or_missing_options_are_caught():
+    """C프로그래밍 2015-1-06: 보기가 '36, 40, 45, 45' 였다."""
+    probs = [k for k, _w in lint.check_question(
+        _q(6, "", ["36", "40", "45", "45"], intro=""))]
+    assert "options" in probs
+    probs = [k for k, _w in lint.check_question(_q(6, "", ["a", "b", "c"],
+                                                   intro=""))]
+    assert "options" in probs
+
+
+def test_gaps_in_numbering_are_reported():
+    bank = {"questions": [_q(n, "", ["a", "b", "c", "d"], intro="")
+                          for n in (1, 2, 4)]}
+    assert any("3" in w for _k, w in lint.check_bank(bank)["2019-1-01"])
+
+
+def test_variant_banks_are_not_linted():
+    assert lint.is_variant({"name": "2019학년도 1학기 변형문제", "questions": []})
+    assert lint.is_variant({"questions": [{"qid": "2019-1-12-v1"}]})
+
+
+def test_verify_no_longer_calls_a_marker_difference_the_same():
+    """바로잡기가 '90% 같다' 로 놓쳤던 차이 — 이제는 다르다고 본다."""
+    a = _q(12, GOOD_BOX, ["㉡", "㉢", "㉣", "㉤"])
+    b = _q(12, GOOD_BOX, ["㉠", "㉡", "㉢", "㉣"])
+    c = _q(12, BAD_BOX, ["㉡", "㉢", "㉣", "㉤"])
+    assert ev.similar(a, b) == 0.0
+    assert ev.similar(a, c) == 0.0
+    assert ev.similar(a, dict(a)) >= ev.SAME
+
+
+# --- exam_regrade ---------------------------------------------------------
+def test_two_readings_must_agree_to_the_letter():
+    a = _q(12, GOOD_BOX, ["㉡", "㉢", "㉣", "㉤"])
+    spaced = dict(a, code=GOOD_BOX.replace("㉠", " ㉠ "))
+    assert rg.agree(a, spaced)                    # 띄어쓰기는 따지지 않는다
+    assert not rg.agree(a, _q(12, GOOD_BOX, ["㉠", "㉡", "㉢", "㉣"]))
+    moved = GOOD_BOX.replace("int counter; ㉥", "int counter;").replace(
+        "line */ ㉣", "line */ ㉣ ㉥")
+    assert not rg.agree(a, _q(12, moved, ["㉡", "㉢", "㉣", "㉤"]))
+    assert not rg.agree(a, {})
+
+
+def test_applying_a_reading_keeps_the_answer_and_drops_stale_notes():
+    old = _q(12, BAD_BOX, ["㉠", "㉡", "㉢", "㉣"], answer_no=3, lecture=6,
+             explanation="틀린 보기로 쓴 해설", trust="image")
+    got = _q(12, GOOD_BOX, ["㉡", "㉢", "㉣", "㉤"])
+    new = rg.apply_reading(old, got)
+    assert new["answer_no"] == 3 and new["lecture"] == 6
+    assert new["code"] == GOOD_BOX
+    assert [o["text"] for o in new["options"]] == ["㉡", "㉢", "㉣", "㉤"]
+    assert "explanation" not in new and "trust" not in new
+
+
+def test_a_question_crop_runs_to_the_next_question_in_its_column():
+    boxes = {"q": {12: (40, 300, 340, 360), 13: (40, 380, 340, 440),
+                   20: (400, 100, 700, 160)},
+             "shared": [(12, 14, (40, 100, 340, 290))]}
+    rects = rg.crop_rects(12, boxes, 728, 1031)
+    assert len(rects) == 1                        # 지문과 바로 붙어 있어 한 장
+    x0, y0, x1, y1 = rects[0]
+    assert y0 < 100 and abs(y1 - (380 - rg.NEXT_GAP)) < 1e-6
+    assert x1 <= 728 / 2                          # 옆 단은 넣지 않는다
+
+
+def test_a_later_question_gets_the_passage_and_itself_but_not_the_one_between():
+    """13번 그림에 12번까지 끼어들었다 — 지문과 13번만 이어 붙인다."""
+    boxes = {"q": {12: (40, 300, 340, 360), 13: (40, 380, 340, 440)},
+             "shared": [(12, 14, (40, 100, 340, 290))]}
+    rects = rg.crop_rects(13, boxes, 728, 1031)
+    assert len(rects) == 2
+    passage, own = rects
+    assert passage[3] < 300 and own[1] > 360
+
+
+# --- 퀴즈 화면 --------------------------------------------------------------
+def test_the_quiz_card_warns_about_a_doubtful_exam_question():
+    from app.views import quiz_view as qv
+    assert "원본과 다르게" in qv.doubt_text(_q(12, BAD_BOX, ["㉠", "㉡", "㉢", "㉣"]))
+    assert qv.doubt_text(_q(12, GOOD_BOX, ["㉡", "㉢", "㉣", "㉤"])) == ""
+    assert qv.doubt_text(dict(_q(12, BAD_BOX, ["㉠"]), source="형성평가")) == ""
+
+
+def test_an_image_question_needs_its_picture(tmp_path):
+    from app.views import quiz_view as qv
+    q = _q(12, BAD_BOX, ["㉠", "㉡", "㉢", "㉣"], trust="image",
+           sheet_image="원본.png", answer_no=3)
+    assert not qv.image_only(q, tmp_path)          # 그림 파일이 없으면 글로
+    (tmp_path / "지문").mkdir()
+    (tmp_path / "지문" / "원본.png").write_bytes(b"x")
+    assert qv.image_only(q, tmp_path)
+    assert qv.answer_line(q, True) == "정답: 3번"   # 옮긴 보기 글은 쓰지 않는다
+
+
+def test_circled_syllables_are_markers_too():
+    """컴퓨터구조 블록도는 ㉮·㉯ 를 쓴다."""
+    assert lint.marks("㉮와 ㉰") == ["㉮", "㉰"]
+    q = _q(13, "", ["㉮", "㉯", "㉰", "㉱"], intro="")
+    assert "marker_missing" in dict(lint.check_question(q))

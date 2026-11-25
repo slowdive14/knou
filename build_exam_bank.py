@@ -280,6 +280,18 @@ def build_from_pdf(client, pdf, ans_path, quiz_dir: Path, work: Path,
                    encoding="utf-8")
     scored = sum(1 for q in questions if q.get("answer_no"))
     log(f"  저장: {out.name} — 문항 {len(questions)}개 (정답 있는 것 {scored}개)")
+    # 규칙 검사에 걸린 문항은 그 자리만 잘라 두 번 읽어 바로잡는다 — 안 되면
+    # 원본 그림으로 풀게 한다. 의심 문항이 그대로 퀴즈에 나가지 않게.
+    try:
+        import fix_exams
+        res = fix_exams.repair_bank(client, out, bank, pdf, quiz_dir, {},
+                                    None, log)
+        if res.get("fixed") or res.get("image"):
+            log(f"  규칙 검사: 바로잡음 {len(res['fixed'])} · "
+                f"원본 그림으로 {len(res['image'])}")
+    except Exception as e:  # noqa: BLE001 - 검사 실패가 은행 저장을 막지 않게
+        log(f"  ⚠️ 규칙 검사를 하지 못했습니다 — {str(e)[:80]} "
+            "(도구 탭 '기출 규칙 검사·바로잡기' 로 다시 하세요)")
     return {"title": title, "ok": True, "n": len(questions), "scored": scored,
             "path": str(out)}
 

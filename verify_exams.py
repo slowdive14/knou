@@ -287,6 +287,24 @@ def main(argv=None) -> int:
                 ok = sum(1 for i in fixed_ids if i not in bad)
                 _log(f"   바로잡은 {len(fixed_ids)}문항 중 정답표와 맞는 것 {ok}개")
 
+    if a.fix:
+        # 바로잡은 뒤에도 규칙 검사를 거친다 — 판정이 놓친 한 글자 차이(표시
+        # ㉠~㉥·보기)는 문항만 잘라 두 번 읽어 고치고, 안 되면 원본 그림으로.
+        import fix_exams
+        for p, bank in banks:
+            got = pdfs.get(str(bank.get("course") or ""), {}).get(
+                fx.bank_key(bank))
+            if got is None or not fix_exams.targets(bank):
+                continue
+            if backup_dir is None:
+                backup_dir = backup([p for p, _b in banks] + [prog_path],
+                                    quiz_dir)
+            _log(f"\n■ 규칙 검사 — {bank.get('name')}")
+            res = fix_exams.repair_bank(client, p, bank, got[0], quiz_dir,
+                                        prog, None, _log)
+            dropped_records += res.get("dropped", 0)
+            touched.append(str(bank.get("name") or ""))
+
     if a.fix and dropped_records:
         qp.save(prog_path, prog)
 
