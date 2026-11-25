@@ -204,3 +204,25 @@ def test_a_passage_on_the_previous_page_is_found():
                 "shared": [(12, 14, (40, 100, 340, 290))]}}
     rects = rg.crop_rects(12, same[0], 728, 1031)
     assert rg.passage_elsewhere(12, same, 0, rects) is None   # 이미 붙어 있다
+
+
+def test_a_marker_inside_a_figure_is_only_trusted_as_the_original_picture():
+    """컴퓨터구조 2019-2 18·19번: 블록도의 ㉰·㉮ 가 ㉠ 으로 옮겨졌다. 2014-2-18 은
+    두 모델이 똑같이 ㉲ 를 ㉢ 으로 읽었다 — 그림 속 표시는 원본 그림으로만 낸다."""
+    q = _q(19, "", ["64 × 26", "128 × 27", "256 × 27", "256 × 28"],
+           intro="※ (18~21) 다음 그림은 마이크로 프로그램 제어기이다.",
+           question="MUX1에서 ㉠로 입력되는 데이터가 6비트이면 ㉡는?",
+           intro_image="블록도.png")
+    assert "marker_in_image" in dict(lint.check_question(q))
+    assert "marker_in_image" in dict(lint.check_question(
+        dict(q, double_read="Y")))          # 두 번 읽은 것도 믿지 않는다
+    assert "marker_in_image" not in dict(lint.check_question(
+        dict(q, trust="image", sheet_image="원본.png")))
+    assert "marker_in_image" not in dict(lint.check_question(
+        dict(q, intro_image="")))          # 그림이 없으면 다른 규칙이 본다
+
+
+def test_a_double_reading_is_marked_on_the_question():
+    new = rg.apply_reading(_q(19, "", ["a", "b", "c", "d"]),
+                           _q(19, "", ["a", "b", "c", "d"]))
+    assert new["double_read"] == "Y"

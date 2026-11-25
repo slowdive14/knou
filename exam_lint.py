@@ -112,6 +112,22 @@ def mark_lines(code) -> list:
     return out
 
 
+def image_trusted(q) -> bool:
+    """원본 시험지 그림으로 내는 문항인가(잘라 둔 그림이 있어야 한다)."""
+    q = q or {}
+    return str(q.get("trust") or "") == "image" and bool(q.get("sheet_image"))
+
+
+def figure_marks(q) -> list:
+    """물음·보기가 가리키는데 글(상자·지문)에는 없는 표시 — 그림 속 표시다."""
+    q = q or {}
+    asked = marks(" ".join([str(q.get("question") or "")]
+                           + [str(o.get("text") or "")
+                              for o in q.get("options") or []]))
+    have = set(marks(f"{q.get('code') or ''} {q.get('intro') or ''}"))
+    return [m for m in asked if m not in have]
+
+
 def is_variant(bank) -> bool:
     """변형 문제 은행인가 — 시험지를 옮긴 것이 아니라 검사 대상이 아니다."""
     qs = (bank or {}).get("questions") or []
@@ -130,6 +146,15 @@ def check_question(q) -> list:
     if missing and not has_image:
         out.append(("marker_missing",
                     f"보기의 {' '.join(missing)} 표시가 상자·지문에 없습니다"))
+    # 물음·보기가 **그림 속** 표시를 가리키면 글로 옮긴 것은 믿을 수 없다.
+    # 블록도의 ㉮·㉰·㉲ 가 ㉠·㉢ 으로 옮겨졌고(컴퓨터구조 2019-2 18·19번), 두
+    # 모델이 **똑같이** ㉲ 를 ㉢ 으로 읽어 '두 번 같다' 도 통과했다(2014-2-18).
+    # 이런 문항은 원본 시험지 그림으로만 낸다.
+    unseen = figure_marks(q)
+    if unseen and has_image and not image_trusted(q):
+        out.append(("marker_in_image",
+                    f"그림 속 표시({' '.join(unseen)})를 가리킵니다 — 원본 "
+                    "그림으로 내야 합니다"))
     bm = box_marks(q)
     by_kind: dict = {}
     for m in bm:

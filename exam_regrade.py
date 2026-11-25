@@ -57,6 +57,8 @@ READ_PROMPT = """이 그림은 한국방송통신대학교 '{course}' 기말시�
 반드시 지킬 것:
 1. 글자를 한 자도 바꾸지 마라. 고쳐 쓰거나 다른 해 시험에서 본 문제로 채우지 마라.
 2. 상자(코드) 줄 끝의 ㉠·㉡ 같은 표시, (가)·[가] 표시는 **그 줄 끝에 그대로** 적는다.
+   동그라미 안 글자를 똑똑히 가려라: ㉠㉡㉢㉣㉤ 은 'ㄱㄴㄷㄹㅁ'(자음),
+   ㉮㉯㉰㉱㉲ 는 '가나다라마'(글자)다. 그림·물음에 ㉮ 가 있으면 ㉠ 으로 쓰지 마라.
    표시 앞의 '-----' 줄표는 적지 않는다. 표시가 없는 줄에 표시를 붙이지 마라.
 3. 보기는 ①②③④ 의 글을 그대로. 보기가 ㉡·㉢ 처럼 표시이면 그 표시를 그대로 적는다.
 4. 보기가 그림이라 글로 옮길 수 없으면 text 를 "" 로 두고 options_are_images 를 true 로.
@@ -107,6 +109,7 @@ def apply_reading(q, got) -> dict:
         for k in STALE_KEYS:
             new.pop(k, None)
     new.pop(TRUST_FIELD, None)
+    new["double_read"] = "Y"        # 원본에서 두 번 읽어 확인했다
     return new
 
 
@@ -404,6 +407,13 @@ def regrade_bank(client, bank: dict, pdf, quiz_dir, only=None,
     still = lint.check_bank({**bank, "questions": trial})
     for i, (a, b) in readings.items():
         qid = str(qs[i].get("qid"))
+        if qs[i].get("intro_image") and lint.figure_marks(trial[i]):
+            # 그림 속 표시를 가리키는 문항 — 두 번 같아도 믿지 않는다(두 모델이
+            # 같은 글자로 잘못 읽었다). 원본 그림으로 낸다.
+            qs[i][TRUST_FIELD] = "image"
+            result["image"].append(qid)
+            log(f"   {qid}: 그림 속 표시를 가리키는 문항 — 원본 그림으로 풀게 합니다")
+            continue
         if agree(a, b) and qid not in still:
             qs[i] = trial[i]
             qs[i][SHEET_FIELD] = trial[i].get(SHEET_FIELD) or qs[i].get(
