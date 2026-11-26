@@ -308,3 +308,29 @@ def test_thin_rules_are_trimmed_but_box_edges_stay():
     hd.line((0, 5, 300, 5), fill="black", width=2)              # 쪽 머리 밑줄
     hd.rectangle((20, 40, 280, 120), fill="black")
     assert rg.trim_rules(head).height < 200 - 30
+
+
+def test_dropped_and_misread_markers_are_caught():
+    """2019-2-54 '② ㉡에는' 이 '[ ]에는' 으로, 2017-2-59 '㉠, ㉡' 이 '⑦, ㉠' 으로."""
+    q54 = {"qid": "2019-2-54", "question": "연결리스트 그림에 대한 설명으로 틀린 것은?",
+           "intro_image": "54.png",
+           "options": [{"no": 1, "text": "C언어로 구현한다면 포인터 변수로 구현된다."},
+                       {"no": 2, "text": "[ ]에는 데이터 필드에 해당한다."},
+                       {"no": 3, "text": "head는 링크 필드만을 갖는다."},
+                       {"no": 4, "text": "마지막 노드의 포인터는 head에 대한 주소값을 갖는다."}]}
+    assert "marker_dropped" in dict(lint.check_question(q54))
+    q59 = {"qid": "2017-2-59", "question": "빈 칸 ⑦, ㉠에 들어갈 알맞은 코드는?",
+           "code": "⑦    while(  ⑦  ){\n⑨        while(  ㉠  ){",
+           "options": [{"no": 1, "text": "⑦ : v에 인접한 모든 노드 w\n㉠ : !q_empty()"},
+                       {"no": 2, "text": "⑦ : !q_empty()\n㉠ : v에 인접한 모든 노드 w"},
+                       {"no": 3, "text": "⑦ : q_empty()\n㉠ : v"},
+                       {"no": 4, "text": "⑦ : !VISITED[w]\n㉠ : w"}]}
+    assert "mixed_marks" in dict(lint.check_question(q59))
+    # 함수 호출의 () 와 바른 ㉠·㉡ 은 걸지 않는다
+    fine = {"qid": "x", "question": "빈 칸 ㉠, ㉡ 에 들어갈 것은?",
+            "code": "while( ㉠ ){\n while( ㉡ ){",
+            "options": [{"no": i, "text": t} for i, t in enumerate(
+                ["㉠ : main()\n㉡ : puts( )", "㉠ : a\n㉡ : b",
+                 "㉠ : c\n㉡ : d", "㉠ : e\n㉡ : f"], 1)]}
+    kinds = dict(lint.check_question(fine))
+    assert "marker_dropped" not in kinds and "mixed_marks" not in kinds

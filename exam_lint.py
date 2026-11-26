@@ -41,6 +41,11 @@ _RANGE_RE = re.compile(r"\(\s*(\d{1,3})\s*[~∼～\-]\s*(\d{1,3})\s*\)")
 _QNO_RE = re.compile(r"(\d{1,3})\s*$")
 OPTION_COUNT = 4
 _CIRCLED_RE = re.compile(r"[①-⑳]")
+_HANGUL_MARK_RE = re.compile(r"[㉠-㉭㉮-㉻]")
+# 표시가 빠지고 괄호만 남은 자리 — '[ ]에는' (함수 호출 'main()' 은 제외)
+_EMPTY_MARK_RE = re.compile(r"(?:^|[^\w\)\]])[\[\(]\s*[\]\)]")
+# 보기·물음의 '⑦ :' — ㉠(ㄱ) 을 7 로 읽은 것(2017-2-59 '빈 칸 ⑦, ㉠')
+_NUM_LABEL_RE = re.compile(r"[①-⑳]\s*[:：,]")
 # 그림 보기를 글로 못 옮겨 채워 둔 말 — 빈 보기와 같다
 _PLACEHOLDER_RE = re.compile(r"[\(\[]?\s*그림\s*(참조|참고)?\s*[\)\]]?")
 
@@ -181,6 +186,17 @@ def check_question(q) -> list:
         out.append(("options_blank",
                     f"보기 {len(opts) - len(filled)}개가 비어 있습니다 — 보기가 "
                     "그림이면 원본 그림으로 내야 합니다"))
+    # 표시가 빠지고 괄호만 남았다(자료구조 2019-2-54 '② [ ]에는' ← '㉡에는')
+    if any(_EMPTY_MARK_RE.search(o) for o in opts) and not image_trusted(q):
+        out.append(("marker_dropped",
+                    "보기에 빈 괄호가 있습니다 — 그림 속 표시가 빠졌습니다"))
+    # 동그라미 숫자와 ㉠ 계열을 섞어 빈 칸을 가리킨다 — ㉠ 을 ⑦ 로 읽은 것이다
+    asked = " ".join([str(q.get("question") or "")] + opts)
+    if (_NUM_LABEL_RE.search(asked) and _HANGUL_MARK_RE.search(asked)
+            and not image_trusted(q)):
+        out.append(("mixed_marks",
+                    "물음·보기가 ⑦ 같은 숫자와 ㉠ 같은 표시를 섞어 씁니다 — "
+                    "㉠ 을 ⑦ 로 잘못 읽었을 수 있습니다"))
     # 시험지에서 줄마다 놓인 ①②③… 목록이 한 줄로 붙었다(2019-2-50 연산 목록).
     for line in str(q.get("code") or "").split("\n"):
         if len(_CIRCLED_RE.findall(line)) >= 3 and not image_trusted(q):

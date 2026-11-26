@@ -207,14 +207,18 @@ def question_boxes(client, pdf, on_event=None) -> dict:
         size = pdf.stat().st_size
     except OSError:
         return {}
-    if got.get("size") == size and got.get("pages"):
-        return {int(k): {"q": {int(n): tuple(b) for n, b in v["q"].items()},
-                         "shared": [(a, b, tuple(c)) for a, b, c in v["shared"]]}
-                for k, v in got["pages"].items()}
-    fitz = ef._fitz()
     out: dict = {}
+    if got.get("size") == size and got.get("pages"):
+        out = {int(k): {"q": {int(n): tuple(b) for n, b in v["q"].items()},
+                        "shared": [(a, b, tuple(c)) for a, b, c in v["shared"]]}
+               for k, v in got["pages"].items()}
+    fitz = ef._fitz()
     with fitz.open(pdf) as doc:
-        for i in range(doc.page_count):
+        # 처음 보는 쪽과, 지난번에 AI 가 아무것도 못 찾은 쪽만 묻는다 — 빈 쪽을
+        # 그대로 두면 그 쪽 문항은 영영 자를 수 없다(자료구조 2018-2 2·3쪽).
+        todo = [i for i in range(doc.page_count)
+                if not (out.get(i) or {}).get("q")]
+        for i in todo:
             w, h = doc[i].rect.width, doc[i].rect.height
             img = render_page(pdf, i, 2.0, fmt="png")
             try:
@@ -235,15 +239,16 @@ def question_boxes(client, pdf, on_event=None) -> dict:
                 else:
                     page["shared"].append((it["nos"][0], it["nos"][-1], box))
             out[i] = page
-    cache[pdf.name] = {"size": size, "pages": {
-        str(k): {"q": {str(n): list(b) for n, b in v["q"].items()},
-                 "shared": [[a, b, list(c)] for a, b, c in v["shared"]]}
-        for k, v in out.items()}}
-    try:
-        _cache_path(pdf).write_text(json.dumps(cache, ensure_ascii=False,
-                                               indent=1), encoding="utf-8")
-    except OSError:
-        pass
+    if todo:
+        cache[pdf.name] = {"size": size, "pages": {
+            str(k): {"q": {str(n): list(b) for n, b in v["q"].items()},
+                     "shared": [[a, b, list(c)] for a, b, c in v["shared"]]}
+            for k, v in out.items()}}
+        try:
+            _cache_path(pdf).write_text(json.dumps(
+                cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
     return out
 
 
