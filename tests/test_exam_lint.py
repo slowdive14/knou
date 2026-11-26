@@ -243,3 +243,68 @@ def test_pictures_are_shown_at_the_sheet_scale(tmp_path):
     assert qv.picture_width(fig) == int(440 / 2.2 * qv.SHEET_SCALE)
     assert qv.picture_width(lms) == 300
     assert qv.picture_width(sheet, big=True) == qv.INTRO_IMAGE_WIDTH
+
+
+def test_picture_options_must_be_shown_as_the_original():
+    """자료구조 2019-2-50: 보기 ①~④ 가 큐 그림이라 모두 빈 칸, 연산 목록은 한 줄로 붙었다."""
+    q = {"qid": "2019-2-50", "question": "⑥ 연산을 수행한 후의 큐의 모습은?",
+         "code": "① Create_q(4); ② Add_q(queue, 'A'); ③ Add_q(queue, 'B');",
+         "options": [{"no": i, "text": ""} for i in range(1, 5)]}
+    kinds = dict(lint.check_question(q))
+    assert "options_blank" in kinds and "box_flattened" in kinds
+    # 2019-2-40: '그림 참조' 로 채운 보기도 빈 보기와 같다
+    q40 = dict(q, code="", options=[{"no": i, "text": "그림 참조"}
+                                    for i in range(1, 5)])
+    assert "options_blank" in dict(lint.check_question(q40))
+    ok = dict(q, trust="image", sheet_image="원본.png")
+    assert lint.check_question(ok) == []
+    lined = dict(q, code="① Create_q(4);\n② Add_q(queue, 'A');\n③ Delete_q(queue);",
+                 options=[{"no": i, "text": t} for i, t in
+                          enumerate(["A", "B", "C", "D"], 1)])
+    assert lint.check_question(lined) == []
+
+
+# 자료구조 2019-2 시험지 첫 두 쪽의 문항 자리(문항자리.json 그대로)
+PAGES_2019_2 = {
+    0: {"q": {36: (32, 140, 356, 258), 39: (32, 614, 356, 718),
+              40: (32, 724, 359, 983), 41: (370, 193, 696, 466),
+              44: (370, 883, 696, 985)}, "shared": []},
+    1: {"q": {45: (31, 43, 358, 170), 49: (31, 748, 358, 983),
+              50: (370, 52, 696, 374)}, "shared": []},
+}
+
+
+def test_options_that_run_into_the_next_column_are_attached():
+    """2019-2-40: 왼쪽 단 맨 아래 문항의 보기 그림이 오른쪽 단 맨 위로 넘어갔다."""
+    more = rg.continuation(40, PAGES_2019_2, 0, 729, 1032)
+    assert more is not None
+    pg, rect = more
+    assert pg == 0 and rect[0] > 729 / 2          # 오른쪽 단
+    assert rect[1] < 50 and rect[3] < 193         # 쪽 머리 아래 ~ 41번 위
+    # 다음 단이 곧바로 새 문항으로 시작하면 이어진 것이 없다
+    assert rg.continuation(44, PAGES_2019_2, 0, 729, 1032) is None
+    assert rg.continuation(49, PAGES_2019_2, 1, 729, 1032) is None
+    assert rg.continuation(39, PAGES_2019_2, 0, 729, 1032) is None
+
+
+def test_the_page_footer_is_kept_out_of_crops():
+    top, bottom = rg.body_limits(PAGES_2019_2, 1032)
+    assert top == 43 and bottom < 995             # 꼬리말 '… 6-4' 앞에서 멈춘다
+
+
+def test_thin_rules_are_trimmed_but_box_edges_stay():
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (300, 200), "white")
+    d = ImageDraw.Draw(im)
+    d.rectangle((20, 20, 280, 120), outline="black", width=2)   # 상자
+    d.line((0, 180, 300, 180), fill="black", width=2)           # 꼬리말 위 줄
+    cut = rg.trim_footer_rule(im)
+    assert 122 <= cut.height < 150
+    boxed = Image.new("RGB", (300, 130), "white")
+    ImageDraw.Draw(boxed).rectangle((20, 20, 280, 120), outline="black", width=2)
+    assert rg.trim_footer_rule(boxed).height == 130             # 상자 밑변은 남는다
+    head = Image.new("RGB", (300, 200), "white")
+    hd = ImageDraw.Draw(head)
+    hd.line((0, 5, 300, 5), fill="black", width=2)              # 쪽 머리 밑줄
+    hd.rectangle((20, 40, 280, 120), fill="black")
+    assert rg.trim_rules(head).height < 200 - 30

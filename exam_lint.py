@@ -40,6 +40,9 @@ _MARK_RE = re.compile(r"[㉠-㉭]|[㉮-㉻]|\(\s*[가나다라마바사아자차
 _RANGE_RE = re.compile(r"\(\s*(\d{1,3})\s*[~∼～\-]\s*(\d{1,3})\s*\)")
 _QNO_RE = re.compile(r"(\d{1,3})\s*$")
 OPTION_COUNT = 4
+_CIRCLED_RE = re.compile(r"[①-⑳]")
+# 그림 보기를 글로 못 옮겨 채워 둔 말 — 빈 보기와 같다
+_PLACEHOLDER_RE = re.compile(r"[\(\[]?\s*그림\s*(참조|참고)?\s*[\)\]]?")
 
 
 def q_no(q):
@@ -168,9 +171,22 @@ def check_question(q) -> list:
     opts = [str(o.get("text") or "").strip() for o in q.get("options") or []]
     if opts and len(opts) != OPTION_COUNT:
         out.append(("options", f"보기가 {len(opts)}개입니다"))
-    filled = [o for o in opts if o]
+    filled = [o for o in opts if o and not _PLACEHOLDER_RE.fullmatch(o)]
     if len(set(filled)) != len(filled):
         out.append(("options", "같은 보기가 두 번 있습니다"))
+    # 보기가 빈 글자 — 보기가 그림(큐·스택 모습 등)이라 글로 못 옮긴 것이다.
+    # 빈 보기로는 풀 수 없으니 원본 그림으로 내야 한다(자료구조 2019-2-50:
+    # 보기 ①~④ 가 큐 그림인데 모두 빈 칸으로 나왔다).
+    if len(filled) < len(opts) and not image_trusted(q):
+        out.append(("options_blank",
+                    f"보기 {len(opts) - len(filled)}개가 비어 있습니다 — 보기가 "
+                    "그림이면 원본 그림으로 내야 합니다"))
+    # 시험지에서 줄마다 놓인 ①②③… 목록이 한 줄로 붙었다(2019-2-50 연산 목록).
+    for line in str(q.get("code") or "").split("\n"):
+        if len(_CIRCLED_RE.findall(line)) >= 3 and not image_trusted(q):
+            out.append(("box_flattened",
+                        "상자에서 줄마다 있던 ①②③… 이 한 줄로 붙었습니다"))
+            break
     rng = _RANGE_RE.search(str(q.get("intro") or ""))
     n = q_no(q)
     if rng and n is not None and not (int(rng.group(1)) <= n <= int(rng.group(2))):

@@ -30,6 +30,8 @@ CROP_ZOOM = 3.0                 # 잘라 낸 문항을 그리는 배율
 TOP_PAD = 6.0                   # 문항 위로 더 둘 폭(pt)
 NEXT_GAP = 3.0                  # 다음 문항 바로 위에서 멈출 폭(pt)
 BOTTOM_PAD = 30.0               # 단의 마지막 문항 아래로 더 볼 폭(pt)
+FLOOR_PAD = 8.0                 # 본문 마지막 네모 아래로 더 볼 폭(pt) — 꼬리말 앞까지
+CONTINUE_GAP = 20.0             # 다음 단 첫 문항이 이만큼 내려와 있으면 앞 문항이 넘어온 것(pt)
 # 고쳐 쓰면 함께 버리는 것 — 틀린 문항을 두고 만든 것이다
 STALE_KEYS = ("explanation", "chat")
 NOT_REGRADE = ("numbering",)    # 다시 읽어서는 고칠 수 없는 문제
@@ -262,6 +264,59 @@ def passage_elsewhere(no, pages: dict, page_no: int, rects) -> tuple | None:
     return None
 
 
+def _tops(boxes, width: float, col) -> list:
+    """그 쪽 그 단(col=None 이면 두 단 모두)의 문항·지문 네모 위 끝들."""
+    every = list((boxes.get("q") or {}).values()) + [
+        sb for _lo, _hi, sb in boxes.get("shared") or []]
+    return [b[1] for b in every if col is None or _column(b, width) == col]
+
+
+def body_limits(pages: dict, height: float) -> tuple:
+    """시험지 본문의 (위, 아래) — 모든 쪽 문항·지문 네모에서. 쪽 머리줄과 꼬리말
+    ('철학의이해, 자료구조 6-4')이 잘라 낸 그림에 끼지 않게 한다."""
+    tops, bottoms = [], []
+    for boxes in pages.values():
+        every = list((boxes.get("q") or {}).values()) + [
+            sb for _lo, _hi, sb in boxes.get("shared") or []]
+        tops += [b[1] for b in every]
+        bottoms += [b[3] for b in every]
+    if len(tops) < 3:
+        return 0.0, height
+    return min(tops), min(height, max(bottoms) + FLOOR_PAD)
+
+
+def continuation(no, pages: dict, page_no: int, width: float, height: float):
+    """그 문항이 단 끝에서 **다음 단·다음 쪽으로 넘어가면** (쪽, 네모) — 아니면 None.
+
+    자료구조 2019-2 40번: 왼쪽 단 맨 아래에서 시작해 보기 그림 ①~④ 가 오른쪽
+    단 맨 위(41번 앞)로 넘어갔다. 문항 자리만 자르면 보기 없는 물음만 남는다.
+    다음 단의 첫 문항이 본문 위 끝보다 한참 아래에서 시작하면, 그 위의 빈자리가
+    넘어온 부분이다. (첫 쪽 왼쪽 단은 과목 안내 상자가 있어 늦게 시작하므로
+    본문 위 끝은 모든 쪽을 통틀어 잡는다.)
+    """
+    boxes = pages.get(page_no) or {}
+    box = (boxes.get("q") or {}).get(no)
+    col = _column(box, width) if box else None
+    if box is None or col is None:
+        return None
+    if any(t > box[1] + 5 for t in _tops(boxes, width, col)):
+        return None                       # 같은 단에 다음 문항이 있다
+    pg, ncol = (page_no, 1) if col == 0 else (page_no + 1, 0)
+    nxt = pages.get(pg)
+    if not nxt:
+        return None
+    mine = _tops(nxt, width, ncol)
+    if not mine:
+        return None
+    start = body_limits(pages, height)[0]
+    first = min(mine)
+    if first - start < CONTINUE_GAP:
+        return None
+    cx0, cx1 = (8.0, width / 2 - 4) if ncol == 0 else (width / 2 + 4,
+                                                       width - 8.0)
+    return pg, (cx0, max(0.0, start - TOP_PAD), cx1, first - NEXT_GAP)
+
+
 def _passage_rect(sb, boxes, width: float, height: float):
     """지문 자리 — 지문 위에서 같은 단 다음 문항 위 바로 앞까지(없으면 쪽 끝)."""
     col = _column(sb, width)
@@ -271,6 +326,51 @@ def _passage_rect(sb, boxes, width: float, height: float):
              if _column(b, width) == col and b[1] > sb[1] + 5]
     end = (min(after) - NEXT_GAP) if after else min(height, sb[3] + BOTTOM_PAD)
     return (cx0, max(0.0, sb[1] - TOP_PAD), cx1, max(end, sb[3]))
+
+
+def trim_rules(im, ink: int = 200, thin: int = int(2 * CROP_ZOOM)):
+    """그림 맨 위의 가는 가로줄(쪽 머리 밑줄)과 빈 줄을 걷어 낸다."""
+    gray = im.convert("L")
+    w, h = gray.size
+    px = gray.load()
+    y = 0
+    while y < h:
+        if not any(px[x, y] < ink for x in range(0, w, 2)):
+            y += 1
+            continue
+        end = y
+        while end < h and any(px[x, end] < ink for x in range(0, w, 2)):
+            end += 1
+        if end - y > thin:
+            break
+        y = end                           # 가는 줄 — 건너뛴다
+    top = max(0, y - int(TOP_PAD * CROP_ZOOM / 2))
+    return im.crop((0, top, w, h)) if top < h else im
+
+
+def trim_footer_rule(im, ink: int = 200, thin: int = int(2 * CROP_ZOOM)):
+    """맨 아래에 **떨어져** 있는 가는 가로줄(꼬리말 위 줄)을 걷어 낸다.
+
+    상자 밑변은 바로 위에 옆선이 이어져 있어 떨어져 있지 않으므로 남는다.
+    """
+    gray = im.convert("L")
+    w, h = gray.size
+    px = gray.load()
+    inked = lambda y: any(px[x, y] < ink for x in range(0, w, 2))  # noqa: E731
+    y = h - 1
+    while y >= 0 and not inked(y):
+        y -= 1
+    end = y
+    while y >= 0 and inked(y):
+        y -= 1
+    if end < 0 or end - y > thin:
+        return im
+    gap = y
+    while gap >= 0 and not inked(gap):
+        gap -= 1
+    if y - gap < int(2 * CROP_ZOOM):
+        return im                         # 붙어 있다 — 상자 밑변
+    return im.crop((0, 0, w, min(h, gap + 1 + int(TOP_PAD * CROP_ZOOM / 2))))
 
 
 def crop_question(pdf, pages: dict, no: int):
@@ -299,7 +399,8 @@ def crop_question(pdf, pages: dict, no: int):
         with fitz.open(pdf) as doc:
             page = doc[page_no]
             w, h = page.rect.width, page.rect.height
-            rects = crop_rects(no, boxes, w, h)
+            floor = body_limits(pages, h)[1]
+            rects = crop_rects(no, boxes, w, floor)
             if not rects:
                 continue
             parts = []
@@ -308,8 +409,13 @@ def crop_question(pdf, pages: dict, no: int):
                 fpg, sb = far
                 fp = doc[fpg]
                 parts.append(render(doc, fpg, _passage_rect(
-                    sb, pages.get(fpg) or {}, fp.rect.width, fp.rect.height)))
-            parts += [render(doc, page_no, r) for r in rects]
+                    sb, pages.get(fpg) or {}, fp.rect.width,
+                    min(fp.rect.height, floor))))
+            parts += [trim_footer_rule(render(doc, page_no, r))
+                      for r in rects]
+            more = continuation(no, pages, page_no, w, h)
+            if more is not None:
+                parts.append(trim_rules(render(doc, more[0], more[1])))
         width = max(im.width for im in parts)
         sheet = Image.new("RGB", (width, sum(im.height for im in parts)),
                           "white")
