@@ -258,7 +258,7 @@ def test_picture_options_must_be_shown_as_the_original():
     assert "options_blank" in dict(lint.check_question(q40))
     ok = dict(q, trust="image", sheet_image="원본.png")
     assert lint.check_question(ok) == []
-    lined = dict(q, code="① Create_q(4);\n② Add_q(queue, 'A');\n③ Delete_q(queue);",
+    lined = dict(q, code="① Create_q(4);\n② Add_q(queue, 'A');\n⑥ Delete_q(queue);",
                  options=[{"no": i, "text": t} for i, t in
                           enumerate(["A", "B", "C", "D"], 1)])
     assert lint.check_question(lined) == []
@@ -334,3 +334,27 @@ def test_dropped_and_misread_markers_are_caught():
                  "㉠ : c\n㉡ : d", "㉠ : e\n㉡ : f"], 1)]}
     kinds = dict(lint.check_question(fine))
     assert "marker_dropped" not in kinds and "mixed_marks" not in kinds
+
+
+def test_a_circled_number_that_is_not_a_line_label_is_caught():
+    """2018-2-56 '빈칸 ㉠' 이 '빈칸 ⑦' 로. 2017-2-58 의 '⑦ 코드' 는 줄 번호라 맞다."""
+    q56 = {"qid": "2018-2-56", "question": "다음 빈칸 ⑦에 들어갈 알맞은 코드는?",
+           "code": "NewNode->Llink = prevNode;\n[\n\t⑦\n]\n}",
+           "options": [{"no": i, "text": t} for i, t in enumerate("abcd", 1)]}
+    assert "circled_ref" in dict(lint.check_question(q56))
+    q58 = dict(q56, question="몇 번의 ⑦ 코드가 실행되는가?",
+               code="⑥    if(!VISITED[w])\n⑦        DFS(w);\n⑧ }")
+    assert "circled_ref" not in dict(lint.check_question(q58))
+
+
+def test_a_reading_that_changes_more_than_markers_is_not_trusted():
+    """2017-2-59: 두 모델이 모두 'AddQueue(q,v)' 에 없는 ';' 를 붙였다."""
+    old = {"question": "빈 칸 ⑦, ㉠에 들어갈 코드는? (2점)",
+           "code": "⑥ AddQueue(q,v)\n⑦ while( ⑦ ){", "options": [
+               {"no": 1, "text": "⑦ : a\n㉠ : b"}]}
+    marks_only = {"question": "빈 칸 ㉠, ㉡에 들어갈 코드는?",
+                  "code": "⑥ AddQueue(q,v)\n⑦ while( ㉠ ){", "options": [
+                      {"no": 1, "text": "㉠ : a\n㉡ : b"}]}
+    assert rg.same_but_marks(old, marks_only)
+    semicolon = dict(marks_only, code="⑥ AddQueue(q,v);\n⑦ while( ㉠ ){")
+    assert not rg.same_but_marks(old, semicolon)

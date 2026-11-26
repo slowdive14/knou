@@ -384,6 +384,10 @@ def parse_boxes(raw) -> list:
         if not isinstance(item, dict):
             continue
         box = item.get("box")
+        # [[y0,x0,y1,x1]] 처럼 한 겹 더 싸서 주기도 한다(자료구조 2018-2 2·3쪽)
+        if (isinstance(box, (list, tuple)) and len(box) == 1
+                and isinstance(box[0], (list, tuple))):
+            box = box[0]
         if not isinstance(box, (list, tuple)) or len(box) != 4:
             continue
         try:

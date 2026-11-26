@@ -96,6 +96,23 @@ def agree(a, b) -> bool:
     return bool(a) and bool(b) and signature(a) == signature(b)
 
 
+_CIRCLED = re.compile(r"[①-⑳]")
+
+
+def _bare(q) -> str:
+    """표시(㉠·⑦·(가)…)와 빈칸을 모두 걷어 낸 문항 글 — 표시 밖 글자만 견준다."""
+    q = q or {}
+    parts = [str(q.get(k) or "") for k in ("question", "code", "intro")]
+    parts += [str(o.get("text") or "") for o in q.get("options") or []]
+    text = re.sub(r"\(\s*\d+\s*점\s*\)", "", "\n".join(parts))   # 배점
+    return _CIRCLED.sub("", lint.strip_marks(text))
+
+
+def same_but_marks(old, new) -> bool:
+    """두 문항이 표시만 다르고 나머지 글자는 같은가."""
+    return _bare(old) == _bare(new)
+
+
 def apply_reading(q, got) -> dict:
     """믿을 만한 읽기로 문항을 고친 **새 dict**. 정답 번호·강은 지킨다.
 
@@ -525,7 +542,16 @@ def regrade_bank(client, bank: dict, pdf, quiz_dir, only=None,
             result["image"].append(qid)
             log(f"   {qid}: 그림 속 표시를 가리키는 문항 — 원본 그림으로 풀게 합니다")
             continue
-        if agree(a, b) and qid not in still:
+        if agree(a, b) and qid not in still and not same_but_marks(
+                qs[i], trial[i]):
+            # 두 번 같게 읽었어도 처음 옮긴 글과 **표시 밖 글자**가 다르면 세 번
+            # 읽은 것이 갈린 것이다. 2017-2-59: 두 모델이 모두 'AddQueue(q,v)'
+            # 에 원본에 없는 ';' 를 붙였다. 원본 그림으로 낸다.
+            qs[i][TRUST_FIELD] = "image"
+            result["image"].append(qid)
+            log(f"   {qid}: 처음 옮긴 글과 표시 밖 글자가 다릅니다 — 원본 그림으로 "
+                "풀게 합니다")
+        elif agree(a, b) and qid not in still:
             qs[i] = trial[i]
             qs[i][SHEET_FIELD] = trial[i].get(SHEET_FIELD) or qs[i].get(
                 SHEET_FIELD)

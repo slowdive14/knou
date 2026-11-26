@@ -197,6 +197,17 @@ def check_question(q) -> list:
         out.append(("mixed_marks",
                     "물음·보기가 ⑦ 같은 숫자와 ㉠ 같은 표시를 섞어 씁니다 — "
                     "㉠ 을 ⑦ 로 잘못 읽었을 수 있습니다"))
+    # 물음이 가리키는 ⑦ 이 상자의 **줄 번호**가 아니다 — 빈칸 표시 ㉠ 을 ⑦ 로
+    # 읽은 것이다(2018-2-56 '빈칸 ⑦' + 상자 '[ ⑦ ]'). 2017-2-58 '⑦ 코드' 처럼
+    # 상자에 '⑦ DFS(w);' 줄이 있으면 맞다.
+    code = str(q.get("code") or "")
+    labels = {m.group(1) for m in re.finditer(r"(?m)^[ \t]*([①-⑳])[ \t]*\S", code)}
+    stray = [c for c in _CIRCLED_RE.findall(str(q.get("question") or ""))
+             if code.strip() and c not in labels]
+    if stray and not image_trusted(q):
+        out.append(("circled_ref",
+                    f"물음의 {' '.join(stray)} 이 상자의 줄 번호가 아닙니다 — "
+                    "㉠ 을 ⑦ 로 읽었을 수 있습니다"))
     # 시험지에서 줄마다 놓인 ①②③… 목록이 한 줄로 붙었다(2019-2-50 연산 목록).
     for line in str(q.get("code") or "").split("\n"):
         if len(_CIRCLED_RE.findall(line)) >= 3 and not image_trusted(q):

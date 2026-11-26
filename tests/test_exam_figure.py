@@ -354,3 +354,9 @@ def test_ink_extent_measures_the_spread():
     px[1] = px[4] = 0
     assert ef.ink_extent(bytes(px), w, w, 0, 1) == 4
     assert ef.ink_extent(bytes(px), w, w, 1, 2) == 0
+
+
+def test_parse_boxes_unwraps_a_nested_box():
+    """자료구조 2018-2 2·3쪽: 모델이 box 를 [[…]] 로 싸서 주어 문항 자리가 비었다."""
+    got = ef.parse_boxes('[{"no": 45, "box": [[51, 44, 214, 489]]}]')
+    assert got and got[0]["nos"] == [45] and got[0]["box"] == [51, 44, 214, 489]
