@@ -226,3 +226,20 @@ def test_a_double_reading_is_marked_on_the_question():
     new = rg.apply_reading(_q(19, "", ["a", "b", "c", "d"]),
                            _q(19, "", ["a", "b", "c", "d"]))
     assert new["double_read"] == "Y"
+
+
+def test_pictures_are_shown_at_the_sheet_scale(tmp_path):
+    """원본 그림을 695px 에 꽉 채워 늘려 글자가 지나치게 컸다."""
+    from PIL import Image
+
+    from app.views import quiz_view as qv
+    sheet = tmp_path / "C_20191강_2019-1-12_원본.png"
+    Image.new("RGB", (1056, 600), "white").save(sheet)
+    fig = tmp_path / "자료구조_20122강_2012-2-19.png"
+    Image.new("RGB", (440, 300), "white").save(fig)
+    lms = tmp_path / "형성평가_지문.png"
+    Image.new("RGB", (300, 100), "white").save(lms)
+    assert qv.picture_width(sheet) == int(1056 / 3.0 * qv.SHEET_SCALE)
+    assert qv.picture_width(fig) == int(440 / 2.2 * qv.SHEET_SCALE)
+    assert qv.picture_width(lms) == 300
+    assert qv.picture_width(sheet, big=True) == qv.INTRO_IMAGE_WIDTH

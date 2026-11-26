@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import re
 import threading
 from pathlib import Path
 
@@ -166,6 +167,48 @@ def card_label(num: int, q) -> str:
     from quiz_page import sheet_no
     n = sheet_no(q)
     return f"{n}번" if n is not None else f"Q{num:02d}"
+
+
+# 그림을 앱 글자 크기에 맞추는 배율 — 시험지 1pt 를 화면 몇 px 로 보일지.
+# 원본 시험지 그림은 3배(exam_regrade.CROP_ZOOM), 기출 그림은 2.2배
+# (exam_figure.ZOOM)로 키워 잘라 두었다. 그만큼 되돌리고 이 배율을 곱한다.
+SHEET_SCALE = 1.4
+_ZOOM_BY_NAME = (("_원본.png", 3.0), )     # 이름으로 배율을 알 수 있는 그림
+EXAM_FIGURE_ZOOM = 2.2
+_size_cache: dict = {}
+
+
+def _png_width(path) -> int:
+    """그림 파일의 가로 픽셀(못 읽으면 0) — 같은 파일은 한 번만 연다."""
+    key = str(path)
+    if key not in _size_cache:
+        try:
+            from PIL import Image
+            with Image.open(key) as im:
+                _size_cache[key] = int(im.width)
+        except Exception:  # noqa: BLE001 - 크기를 몰라도 그림은 보인다
+            _size_cache[key] = 0
+    return _size_cache[key]
+
+
+def picture_width(path, big: bool = False) -> int:
+    """그림을 보여 줄 폭(px). big 이면 카드 폭에 맞춘다.
+
+    원본 시험지 그림(…_원본.png)과 기출 그림(이름에 학년도-학기-번호)은
+    잘라 둘 때 키운 배율을 되돌려 시험지 글자가 앱 글자와 비슷하게 보이게
+    한다. 형성평가 지문 그림 등은 원래 픽셀 크기 그대로(카드보다 크면 줄인다).
+    """
+    if big:
+        return INTRO_IMAGE_WIDTH
+    px = _png_width(path)
+    if px <= 0:
+        return INTRO_IMAGE_WIDTH
+    name = Path(str(path)).name
+    zoom = next((z for tail, z in _ZOOM_BY_NAME if name.endswith(tail)), None)
+    if zoom is None and re.search(r"_(?:19|20)\d{2}-[12]-\d{1,3}\.png$", name):
+        zoom = EXAM_FIGURE_ZOOM
+    width = px / zoom * SHEET_SCALE if zoom else px
+    return int(min(INTRO_IMAGE_WIDTH, max(120, width)))
 
 
 def answer_line(q, numbers_only: bool = False) -> str:
@@ -377,8 +420,8 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
                             getattr(page, "height", None)),
           # 기출 원본 — 과목마다 한 번만 훑는다(정답표 HWP 를 열어 읽는다)
           "terms": {},
-          # 원본 시험지 그림을 펼쳐 둔 문항
-          "sheets": set()}
+          # 원본 시험지 그림을 펼쳐 둔 문항 · 크게 보고 있는 그림
+          "sheets": set(), "zoomed": set()}
 
     title = ft.Text("강의 퀴즈", size=26, weight=ft.FontWeight.BOLD)
     sub = ft.Text("", size=13, color=MUTE)
@@ -936,18 +979,12 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
             items.append(ft.Text("원본 시험지 그대로 냅니다(글로 옮긴 내용이 "
                                  "원본과 달라 쓰지 않습니다).", size=11,
                                  color=MUTE))
-            items.append(_sheet_image(sheet))
+            items.append(_picture(sheet, f"{qid}:sheet"))
             items += [_option_button(q, o) for o in (q.get("options") or [])]
             return _finish_card(q, items, opened, toggle)
         img = qi.intro_file(q, quiz_dir)
         if img is not None:
-            items.append(ft.Container(
-                # ⚠️ Flet 0.85 에는 ImageFit 이 없다 — BoxFit 이다.
-                content=ft.Image(src=str(img), width=INTRO_IMAGE_WIDTH,
-                                 fit=ft.BoxFit.CONTAIN),
-                bgcolor="#ffffff", padding=8, border_radius=8,
-                border=ft.Border.all(1, ft.Colors.with_opacity(
-                    .10, ft.Colors.ON_SURFACE))))
+            items.append(_picture(img, f"{qid}:intro"))
         intro = str(q.get("intro") or "").strip()
         if intro:
             items.append(ft.Container(
@@ -988,15 +1025,32 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
                 icon=ft.Icons.IMAGE_OUTLINED, on_click=flip,
                 style=ft.ButtonStyle(color=MUTE)))
             if shown:
-                items.append(_sheet_image(sheet))
+                items.append(_picture(sheet, f"{qid}:sheet"))
         items += [_option_button(q, o) for o in (q.get("options") or [])]
         return _finish_card(q, items, opened, toggle)
 
-    def _sheet_image(path) -> ft.Control:
+    def _picture(path, key) -> ft.Control:
+        """지문·원본 그림 — 시험지 글자가 앱 글자와 비슷한 크기로. 누르면 크게.
+
+        예전에는 모든 그림을 695px 폭에 꽉 채워 늘려서, 3배로 키워 잘라 둔
+        원본 시험지 그림의 글자가 앱 글자보다 훨씬 크게 보였다.
+        """
+        big = key in st["zoomed"]
+
+        def flip(_e, k=key):
+            if k in st["zoomed"]:
+                st["zoomed"].discard(k)
+            else:
+                st["zoomed"].add(k)
+            _render_cards()
+
         return ft.Container(
-            content=ft.Image(src=str(path), width=INTRO_IMAGE_WIDTH,
+            # ⚠️ Flet 0.85 에는 ImageFit 이 없다 — BoxFit 이다.
+            content=ft.Image(src=str(path), width=picture_width(path, big),
                              fit=ft.BoxFit.CONTAIN),
             bgcolor="#ffffff", padding=8, border_radius=8,
+            on_click=flip, ink=True,
+            tooltip="눌러서 작게 보기" if big else "눌러서 크게 보기",
             border=ft.Border.all(1, ft.Colors.with_opacity(
                 .10, ft.Colors.ON_SURFACE)))
 

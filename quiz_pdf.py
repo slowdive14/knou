@@ -97,7 +97,21 @@ def _image_tag(path) -> str:
         return ""
     mime = _MIME.get(Path(path).suffix.lower(), "image/png")
     b64 = base64.b64encode(data).decode("ascii")
-    return f'<img class="intro-img" src="data:{mime};base64,{b64}">'
+    # 잘라 둘 때 키운 배율을 되돌려 **시험지와 같은 크기**로 싣는다 — 폭에
+    # 꽉 채우면 원본 그림 글자가 본문보다 훨씬 커졌다.
+    name = Path(path).name
+    zoom = (3.0 if name.endswith("_원본.png") else
+            2.2 if re.search(r"_(?:19|20)\d{2}-[12]-\d{1,3}\.png$", name)
+            else None)
+    style = ""
+    if zoom:
+        try:
+            from PIL import Image
+            with Image.open(path) as im:
+                style = f' style="width:{im.width / zoom:.0f}pt"'
+        except Exception:  # noqa: BLE001 - 크기를 몰라도 그림은 싣는다
+            style = ""
+    return f'<img class="intro-img"{style} src="data:{mime};base64,{b64}">'
 
 
 def _question_html(num: int, q: dict, quiz_dir=None) -> str:
