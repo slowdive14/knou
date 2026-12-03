@@ -621,6 +621,31 @@ STAGE_FUNCS = {
 }
 
 
+def _harvest_missing(c: _Ctx, pairs) -> None:
+    """실행을 마치며, 형성평가가 퀴즈에 없는 강의의 문항을 읽어 담는다.
+
+    로그인된 세션을 그대로 쓰고 답은 내지 않는다(읽기만). 새로 담은 문항은
+    정답이 없으므로 AI 로 풀어 'AI 풀이 답(공식 정답 아님)' 으로 적는다.
+    실패해도 이수 결과에는 영향을 주지 않는다.
+    """
+    try:
+        import harvest_quiz as hq
+        _back_to_lms(c.page, c.logger)
+        c.logger.info("■ 퀴즈에 없는 형성평가 모으기")
+        got = hq.harvest_lectures(
+            c.page, c.cfg, pairs, on_event=lambda m: c.logger.info("  %s", m))
+        if not got["added"]:
+            c.logger.info("  새로 담을 형성평가가 없습니다")
+            return
+        c.logger.info("  형성평가 %d문항을 새로 담았습니다", got["added"])
+        n = hq.fill_ai_answers(sorted(got["courses"]),
+                               on_event=lambda m: c.logger.info("  %s", m))
+        if n:
+            c.logger.info("  %d문항에 'AI 풀이 답(공식 정답 아님)' 을 적었습니다", n)
+    except Exception as e:  # noqa: BLE001 - 모으기 실패가 이수를 막지 않게
+        c.logger.info("  형성평가 모으기 건너뜀: %s", str(e)[:120])
+
+
 def _needs_gemini(stages) -> bool:
     return any(s in stages for s in ("summarize", "capture", "extra"))
 
@@ -718,6 +743,7 @@ def _run(mode: str, course: str | None = None, seq=None,
                 got = _knouon_weeks(page, course_obj.name, logger)
             for lec in got:
                 pairs.append((course_obj.name, lec))
+        all_pairs = list(pairs)         # 형성평가 모으기는 거르기 전 전체를 본다
         pairs = select_lectures(pairs, course=course, seq=seq)
         if unwatched:
             before = len(pairs)
@@ -791,6 +817,7 @@ def _run(mode: str, course: str | None = None, seq=None,
             # 반영된 목록이라 앱의 차시 ✅·현황이 바로 최신이 된다(사람이
             # [목록 새로고침]을 누를 일이 없어짐). 이미 로그인된 세션이라 공짜에
             # 가깝고, 실패해도 실행 결과에는 영향을 주지 않는다.
+            _harvest_missing(c, all_pairs)
             if processed or failed_lec:
                 refresh_snapshot(page, on_event=lambda m: logger.info("  %s", m),
                                  cfg=cfg)

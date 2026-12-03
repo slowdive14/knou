@@ -34,6 +34,8 @@ from quizbank import correct_nos
 
 SOURCE = "형성평가"
 SOLVE_CHUNK = 12        # 한 번에 풀게 할 문항 수
+NONE_FILE = "형성평가_없음.json"   # 읽어 봤는데 형성평가가 없던 강의(퀴즈 폴더)
+RECHECK_DAYS = 7        # 형성평가가 없던 강의는 이만큼 지나 다시 본다(늦게 열리는 강의)
 
 
 def _log(m):
@@ -96,18 +98,112 @@ def gemini_client():
         return None
 
 
-def harvest(courses=None, on_event=None) -> int:
-    """로그인해 강의마다 형성평가 문항을 읽어 담는다 → 담은 문항 수."""
+def lecture_tag(course: str, seq) -> str:
+    return f"{course}|{int(seq)}"
+
+
+def has_formative(cfg, course: str, seq) -> bool:
+    """그 강의의 형성평가가 이미 퀴즈에 담겨 있는가."""
+    from quizbank import bank_path, load_bank
+    qs = load_bank(bank_path(cfg, course, seq)).get("questions") or []
+    return any(str(q.get("source") or "") == SOURCE for q in qs)
+
+
+def load_none(quiz_dir) -> dict:
+    try:
+        data = json.loads((Path(quiz_dir) / NONE_FILE).read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_none(quiz_dir, data: dict) -> None:
+    try:
+        (Path(quiz_dir) / NONE_FILE).write_text(
+            json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def missing_lectures(cfg, pairs, none: dict, now: float) -> list:
+    """형성평가가 퀴즈에 없는 (과목, 강의) — 최근에 '없음' 을 확인한 강의는 뺀다."""
+    import knouon
+
+    out = []
+    for course, lec in pairs:
+        if knouon.is_knouon_course(course):
+            continue                    # 다른 학습 사이트 — 학습 페이지가 다르다
+        if has_formative(cfg, course, lec.seq):
+            continue
+        seen = none.get(lecture_tag(course, lec.seq))
+        if seen and now - float(seen) < RECHECK_DAYS * 86400:
+            continue
+        out.append((course, lec))
+    return out
+
+
+def harvest_lectures(page, cfg, pairs, on_event=None, everything=False,
+                     now=None) -> dict:
+    """로그인된 page 로 강의들의 형성평가를 읽어 담는다(답은 내지 않는다).
+
+    everything=False 면 형성평가가 아직 퀴즈에 없는 강의만 본다. 형성평가가
+    없던 강의는 NONE_FILE 에 적어 RECHECK_DAYS 동안 다시 보지 않는다.
+    → {"added": 문항 수, "lectures": [(과목, 차시, 문항 수)], "courses": {과목}}
+    """
+    import time
+
+    import quiz_capture as qc
+    import quiz_intro as qi
+    from capture import fetch_study_html
+    from quiz_page import default_quiz_paths, persist_questions
+
+    log = on_event or _log
+    now = time.time() if now is None else now
+    quiz_dir = default_quiz_paths(cfg)[0]
+    none = load_none(quiz_dir)
+    todo = list(pairs) if everything else missing_lectures(cfg, pairs, none,
+                                                          now)
+    res = {"added": 0, "lectures": [], "courses": set()}
+    for course, lec in todo:
+        try:
+            html = fetch_study_html(page, lec)
+        except Exception as e:  # noqa: BLE001 - 한 강의 실패로 멈추지 않게
+            log(f"   {course} {lec.seq}강: 페이지를 받지 못했습니다 — {str(e)[:60]}")
+            continue
+        if not html:
+            continue                    # 아직 열리지 않은 강의 — 다음에 다시
+        qs = qc.scan_quiz_html(page, html, SOURCE)
+        if not qs:
+            none[lecture_tag(course, lec.seq)] = now
+            log(f"   {course} {lec.seq}강: 형성평가 없음")
+            continue
+        none.pop(lecture_tag(course, lec.seq), None)
+        qi.download_intros(page, qs, quiz_dir, course, lec.seq,
+                           requester=page.request, html=html)
+        persist_questions(cfg, course, lec.seq, lec.name, qs)
+        res["added"] += len(qs)
+        res["lectures"].append((course, lec.seq, len(qs)))
+        res["courses"].add(course)
+        log(f"   {course} {lec.seq}강: {len(qs)}문항 담음")
+    save_none(quiz_dir, none)
+    return res
+
+
+def harvest(courses=None, on_event=None, everything=False) -> int:
+    """로그인해 강의마다 형성평가 문항을 읽어 담는다 → 담은 문항 수.
+
+    everything=False(기본)면 형성평가가 아직 퀴즈에 없는 강의만 본다.
+    """
+    import time
+
     from playwright.sync_api import sync_playwright
 
     import knouon
-    import quiz_capture as qc
-    import quiz_intro as qi
     from auth import LoginFailed, ensure_logged_in
-    from capture import fetch_study_html
     from config import load_config
     from discover import fetch_lectures, list_courses
-    from quiz_page import default_quiz_paths, persist_questions
+    from quiz_page import default_quiz_paths
     from recon import launch_context
 
     log = on_event or _log
@@ -127,29 +223,23 @@ def harvest(courses=None, on_event=None) -> int:
             except LoginFailed as e:
                 log(f"■ 로그인하지 못했습니다 — {e}")
                 return 0
+            pairs = []
             for course in list_courses(page):
                 if want and course.name not in want:
                     continue
                 if knouon.is_knouon_course(course.name):
                     log(f"■ {course.name} — 다른 학습 사이트 과목이라 건너뜁니다")
                     continue
-                log(f"■ {course.name}")
-                for lec in fetch_lectures(page, course):
-                    try:
-                        html = fetch_study_html(page, lec)
-                    except Exception as e:  # noqa: BLE001 - 한 강의 실패로 멈추지 않게
-                        log(f"   {lec.seq}강: 페이지를 받지 못했습니다 — {str(e)[:60]}")
-                        continue
-                    qs = qc.scan_quiz_html(page, html, SOURCE)
-                    if not qs:
-                        log(f"   {lec.seq}강: 형성평가 없음")
-                        continue
-                    qi.download_intros(page, qs, quiz_dir, course.name,
-                                       lec.seq, requester=page.request,
-                                       html=html)
-                    persist_questions(cfg, course.name, lec.seq, lec.name, qs)
-                    total += len(qs)
-                    log(f"   {lec.seq}강: {len(qs)}문항 담음")
+                pairs += [(course.name, lec)
+                          for lec in fetch_lectures(page, course)]
+            n_all = len(pairs)
+            if not everything:
+                pairs = missing_lectures(cfg, pairs, load_none(quiz_dir),
+                                         time.time())
+                log(f"   강의 {n_all}개 중 형성평가가 퀴즈에 없는 {len(pairs)}개를 봅니다")
+            got = harvest_lectures(page, cfg, pairs, on_event=log,
+                                   everything=True)
+            total = got["added"]
         finally:
             ctx.close()
     return total
@@ -200,11 +290,13 @@ def main(argv=None) -> int:
                     help="이 과목만(여러 번 줄 수 있다. 기본: 모든 과목)")
     ap.add_argument("--ai", action="store_true",
                     help="모은 뒤 정답 없는 문항을 AI 로 풀어 적는다")
+    ap.add_argument("--all", action="store_true",
+                    help="이미 담긴 강의도 다시 읽는다(기본: 형성평가가 없는 강의만)")
     ap.add_argument("--ai-only", action="store_true",
                     help="로그인하지 않고 정답 없는 문항만 AI 로 푼다")
     a = ap.parse_args(argv)
     if not a.ai_only:
-        n = harvest(a.course)
+        n = harvest(a.course, everything=a.all)
         _log(f"\n■ 형성평가 {n}문항을 담았습니다(이미 있던 문항은 합쳤습니다).")
     if a.ai or a.ai_only:
         _log("\n■ 정답 없는 문항을 AI 로 풉니다…")
