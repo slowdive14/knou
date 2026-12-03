@@ -212,7 +212,13 @@ def harvest(courses=None, on_event=None, everything=False) -> int:
     want = {str(c).strip() for c in courses or [] if str(c).strip()}
     total = 0
     with sync_playwright() as p:
-        ctx = launch_context(p)
+        try:
+            ctx = launch_context(p)
+        except Exception:  # noqa: BLE001 - 대개 다른 작업이 같은 프로필을 쓰는 중
+            log("■ 브라우저를 열지 못했습니다 — 앱에서 이수·요약 같은 다른 작업이 "
+                "브라우저를 쓰고 있으면 그 작업이 끝난 뒤 다시 실행하세요. "
+                "(이수를 돌리면 끝에 형성평가 모으기도 저절로 합니다)")
+            return 0
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         try:
             log("1) 로그인…")
