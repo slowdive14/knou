@@ -1,0 +1,239 @@
+"""학습 데스크 — 노트 → 개념 카드, 문항 검증·균형, 기록 저장."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import study_desk as sd
+import study_gen as sg
+import study_notes as sn
+import study_runner as sr
+
+NOTE_FIELDS = """---
+과목: 오픈소스기반데이터분석
+강번호: 7
+---
+# 오픈소스기반데이터분석 7강 - 데이터 전처리 2
+
+## 데이터 정제와 결측치 처리
+
+### 결측치(Missing Value) 찾기
+🎬 [00:02:53]
+![[오픈소스기반데이터분석_7강_00-02-53.jpg|695]]
+
+**쉬운 정의**: 값이 비어 있는 상태입니다.
+**왜 필요한가 / 어디에 쓰나**: 계산을 망칩니다.
+**직관·비유·예시**: 설문지의 빈 칸.
+**헷갈리기 쉬운 점**: `isnull()`과 `isna()`는 같다.
+
+```python
+df.isnull().sum()
+```
+
+## 실습: 데이터 전처리
+
+### 7-1 데이터 결측치 찾기
+결측치를 찾는 방법을 배웁니다.
+
+```python
+## 결측치 여부 확인
+print(df.isnull())
+```
+**실행 결과 및 팁:**
+* `True`가 빈 칸입니다.
+
+## 한눈에 정리
+
+*   **데이터 정제**: 고치거나 없앤다.
+*   **결측치 탐색**: `isnull()`
+
+## 예습 체크리스트
+
+1.  비어 있는 데이터를 부르는 용어는?
+2.  IQR 과 Z-Score 의 차이는?
+"""
+
+NOTE_BULLETS = """# 오픈소스기반데이터분석 12강 - 정형 데이터 분석
+
+## 정형 데이터의 기초
+
+### 정형 데이터의 특성
+- **쉬운 정의**: 행과 열로 정리된 데이터.
+- **왜 필요한가 / 어디에 쓰나**: 바로 집계할 수 있다.
+- **헷갈리기 쉬운 점**: 텍스트 파일은 정형 데이터가 아니다.
+"""
+
+NOTE_PROSE = """# 오픈소스기반데이터분석 5강 - 데이터의 저장
+
+## 데이터 저장의 이해
+
+### 데이터 저장 방식: 파일
+🎬 [00:03:39] (교재 p.4)
+
+OS 의 파일 시스템을 활용해 저장하는 방식입니다.
+
+- **장점**: 호환성이 뛰어나다.
+
+# 이해하기 쉽게 설명
+
+## 1. 파일과 데이터베이스
+
+파일은 데이터를 파일 하나에 저장합니다.
+"""
+
+
+def test_note_fields_become_a_concept_card():
+    note = sn.parse_note(NOTE_FIELDS)
+    assert note["lec"] == 7 and note["title"] == "데이터 전처리 2"
+    card = sn.concepts(note)[0]
+    assert card["name"] == "결측치(Missing Value) 찾기"
+    assert card["ts"] == "00:02:53"
+    assert card["img"] == "오픈소스기반데이터분석_7강_00-02-53.jpg"
+    assert card["define"] == "값이 비어 있는 상태입니다."
+    assert card["why"] == "계산을 망칩니다."
+    assert card["analogy"] == "설문지의 빈 칸."
+    assert "isna()" in card["confuse"]
+    assert card["code"] == ["df.isnull().sum()"]
+    practice = [g for g in note["groups"] if g["practice"]][0]["items"][0]
+    assert "## 결측치 여부 확인" in practice["code"][0]     # 코드 속 '##' 은 제목이 아니다
+    assert note["summary"][1].endswith("`isnull()`")
+    assert len(note["checklist"]) == 2
+    assert card["id"] == "L07-01"
+
+
+def test_bullet_fields_and_prose_notes_are_read_too():
+    """강마다 쓴 모양이 달랐다 — '- **쉬운 정의**:' 와 칸 없는 줄글(5강)."""
+    card = sn.concepts(sn.parse_note(NOTE_BULLETS))[0]
+    assert card["define"] == "행과 열로 정리된 데이터." and card["confuse"]
+    note = sn.parse_note(NOTE_PROSE)
+    prose = sn.concepts(note)[0]
+    assert prose["define"].startswith("OS 의 파일 시스템")
+    assert "장점" in prose["text"]
+    explain = [g for g in note["groups"] if g.get("explain")]
+    assert explain and explain[0]["items"][0]["name"] == "1. 파일과 데이터베이스"
+
+
+def _q(**kw):
+    q = {"kind": "concept", "ctype": "", "stem": "결측치를 세는 코드는?",
+         "code": "", "options": ["a", "b", "c", "d"], "answer": 2,
+         "notes": ["n1", "n2", "n3", "n4"]}
+    q.update(kw)
+    return q
+
+
+def test_malformed_questions_are_dropped():
+    assert sg.well_formed(_q()) == ""
+    assert sg.well_formed(_q(options=["a", "b", "c"])) == "보기가 4개가 아닙니다"
+    assert sg.well_formed(_q(options=["a", "a", "c", "d"])) == "같은 보기가 두 번 있습니다"
+    assert sg.well_formed(_q(answer=5)) == "정답 번호가 1~4 가 아닙니다"
+    assert sg.well_formed(_q(stem="위 문제의 df 에서 결측치 개수는?")) == "다른 문항을 가리킵니다"
+    assert sg.well_formed(_q(kind="code")) == "코드 문항인데 코드가 없습니다"
+    assert sg.clean_option("③ df.isnull()") == "df.isnull()"
+    assert sg.clean_option("(2) 2") == "2"
+
+
+def _runner(out, ok=True):
+    return lambda code: {"ok": ok, "out": out, "err": "" if ok else "Error"}
+
+
+def test_output_questions_must_match_the_run():
+    """실행 결과 문항은 돌린 출력이 정답 보기와 같아야 남는다."""
+    q = _q(kind="code", ctype="실행 결과", code="print([1, 2, 0])",
+           options=["[1, 2, 0]", "[1, 1, 1]", "[3, 3, 3]", "[0, 2, 1]"], answer=1)
+    assert sg.verify(q, run=_runner("[1, 2, 0]\r\n")) == ("실행 확인", "")
+    level, why = sg.verify(q, run=_runner("[1, 1, 1]\n"))
+    assert level == "" and "2]번 보기" in why or "[2]" in why
+    assert sg.verify(dict(q, answer=2), run=_runner("[1, 2, 0]"))[0] == ""
+    assert sg.verify(q, run=_runner("", ok=False))[0] == ""
+    blank = _q(kind="code", ctype="빈칸 채우기", code="df.㉠()", filled="print(1)", expect="1")
+    assert sg.verify(blank, run=_runner("1\n"))[0] == "실행 확인"
+    assert sg.verify(blank, run=_runner("2\n"))[0] == ""
+    assert sg.verify(dict(blank, filled=""), run=_runner("1"))[0] == ""
+    assert sg.verify(_q(), run=_runner(""))[0] == "AI"
+
+
+def test_answers_are_balanced_without_changing_the_right_option():
+    qs = [_q(options=[f"o{i}a", f"o{i}b", f"o{i}c", f"o{i}d"], answer=1,
+             notes=[f"정답{i}", "x", "y", "z"]) for i in range(8)]
+    out = sg.balance(qs, seed=3)
+    assert sorted(q["answer"] for q in out) == [1, 1, 2, 2, 3, 3, 4, 4]
+    for i, q in enumerate(out):
+        assert q["options"][q["answer"] - 1] == f"o{i}a"       # 정답 보기는 그대로
+        assert q["notes"][q["answer"] - 1] == f"정답{i}"        # 해설도 함께 옮긴다
+
+
+def test_pick_keeps_the_code_share():
+    qs = [_q(kind="code", id=f"k{i}") for i in range(6)] + [_q(id=f"c{i}") for i in range(10)]
+    got = sg.pick(qs, 9, 1 / 3)
+    assert len(got) == 9 and sum(q["kind"] == "code" for q in got) == 3
+    few = sg.pick([_q(kind="code")] * 1 + [_q()] * 3, 6, 0.5)
+    assert len(few) == 4
+
+
+def test_questions_link_to_their_concept():
+    cards = [{"id": "L07-01", "name": "결측치(Missing Value) 찾기", "define": "값이 비어 있다 isnull()"},
+             {"id": "L07-02", "name": "IQR(Interquartile Range)을 이용한 탐색", "define": "사분위"}]
+    assert sg.find_concept("결측치(Missing Value) 찾기", cards) == "L07-01"
+    assert sg.find_concept("IQR(Interquartile Range)을 이용한 탐색 ", cards) == "L07-02"
+    assert sg.find_concept("없는 개념", cards) == ""
+    assert sd.link_concept("df.isnull().sum() 으로 결측치 개수를 센다", cards) == "L07-01"
+    assert sd.link_concept("전혀 관계없는 문장", cards) == ""
+
+
+def test_formative_questions_lose_their_q_number():
+    q = {"qid": "118004", "source": "형성평가", "question": "Q1 1. 다음 중 추론통계 기법은?",
+         "options": [{"no": i, "text": t} for i, t in enumerate(["a", "b", "c", "d"], 1)],
+         "answer_no": 2, "answer_by": "AI"}
+    got = sd.from_bank(q, 9, "형성평가", [], 1)
+    assert got["stem"] == "다음 중 추론통계 기법은?"
+    assert got["id"] == "F09-01" and got["answer"] == 2
+    assert got["verified"].startswith("AI 풀이 답")
+    assert sd.from_bank(dict(q, answer_by=""), 9, "형성평가", [], 1)["verified"] == "학교 정답"
+
+
+def test_unsafe_code_is_not_run():
+    for code in ("import os\nos.remove('x')", "import subprocess", "open('x', 'w')",
+                 "().__class__.__bases__", "from socket import socket"):
+        with pytest.raises(sr.UnsafeCode):
+            sr.check_safe(code)
+    sr.check_safe("import pandas as pd\nimport numpy as np\nprint(pd.Series([1]).sum())")
+    assert sr.norm_out("[1, 2]\r\n") == sr.norm_out("[1,2]")
+
+
+def test_events_are_appended_and_read_back(tmp_path):
+    p = tmp_path / "풀이기록.jsonl"
+    assert sd.append_events(p, [{"t": "attempt", "qid": "G07-01", "correct": False},
+                                {"no_type": 1}, "junk"]) == 1
+    sd.append_events(p, [{"t": "mark", "card": "L07-01", "level": 2}])
+    p.write_text(p.read_text(encoding="utf-8") + "깨진 줄\n", encoding="utf-8")
+    got = sd.read_events(p)
+    assert [e["t"] for e in got] == ["attempt", "mark"]
+
+
+def test_the_server_only_takes_json_posts(tmp_path):
+    """다른 사이트가 보내는 단순 요청(form)으로는 기록을 쓸 수 없다."""
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    (tmp_path / "index.html").write_text("<p>ok</p>", encoding="utf-8")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), sd.make_handler(tmp_path))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        body = json.dumps([{"t": "attempt", "qid": "x"}]).encode()
+        req = urllib.request.Request(base + "/api/events", data=body,
+                                     headers={"Content-Type": "application/json"})
+        assert json.loads(urllib.request.urlopen(req).read())["saved"] == 1
+        form = urllib.request.Request(base + "/api/events", data=b"t=attempt",
+                                      headers={"Content-Type": "application/x-www-form-urlencoded"})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(form)
+        assert e.value.code == 415
+        got = json.loads(urllib.request.urlopen(base + "/api/events").read())
+        assert got == [{"t": "attempt", "qid": "x"}]
+        assert b"ok" in urllib.request.urlopen(base + "/index.html").read()
+    finally:
+        srv.shutdown()
+        srv.server_close()

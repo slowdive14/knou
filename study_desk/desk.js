@@ -1,0 +1,765 @@
+"use strict";
+/* 학습 데스크 — 개념 · 연습 · 세트 · 복습 · 기록
+   데이터: window.DESK (data.js), 기록: /api/events (서버) 또는 localStorage */
+
+const D = window.DESK || { course: "", lectures: [], questions: [] };
+const CIRCLED = ["①", "②", "③", "④"];
+const LEVEL_NAME = ["모름", "헷갈림", "앎"];
+const DAY = 86400000;
+const INTERVALS = [0, 1, 3, 7, 14, 30];      // 연속으로 '앎' 이 된 횟수 → 다음 복습까지 일수
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js";
+const STORE_KEY = "desk-events:" + D.course;
+const UI_KEY = "desk-ui:" + D.course;
+
+const $ = (sel, root = document) => root.querySelector(sel);
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "html") n.innerHTML = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    n.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return n;
+}
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+/* 노트의 굵게·코드·목록만 살린다 */
+function md(text) {
+  const lines = esc(text).split("\n");
+  let html = "", inList = false;
+  for (const raw of lines) {
+    const m = raw.match(/^\s*(?:[*\-+]|\d+[.)])\s+(.*)$/);
+    if (m) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += "<li>" + inline(m[1]) + "</li>";
+      continue;
+    }
+    if (inList) { html += "</ul>"; inList = false; }
+    html += raw.trim() ? inline(raw) + "<br>" : "<br>";
+  }
+  if (inList) html += "</ul>";
+  return html.replace(/(<br>)+$/, "");
+}
+function inline(s) {
+  return s.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+}
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("on");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("on"), 2200);
+}
+function today() { return new Date().toISOString().slice(0, 10); }
+function pct(a, b) { return b ? Math.round(a * 100 / b) + "%" : "–"; }
+function shuffle(arr, rnd = Math.random) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+/* ───────── 데이터 색인 ───────── */
+const LECS = D.lectures;
+const LEC = Object.fromEntries(LECS.map(l => [l.lec, l]));
+const CARDS = {};
+for (const l of LECS) for (const g of l.groups) for (const c of g.items) CARDS[c.id] = Object.assign(c, { lec: l.lec, practice: g.practice || g.explain, explain: !!g.explain });
+const QS = D.questions;
+const Q = Object.fromEntries(QS.map(q => [q.id, q]));
+const QS_BY_CARD = {};
+for (const q of QS) if (q.concept_id) (QS_BY_CARD[q.concept_id] ||= []).push(q.id);
+const isConceptCard = c => !c.practice && c.define;
+
+/* ───────── 기록 ───────── */
+const store = { mode: "local", events: [] };
+async function loadEvents() {
+  try {
+    if (location.protocol.startsWith("http")) {
+      const r = await fetch("api/events", { cache: "no-store" });
+      if (r.ok) { store.mode = "server"; store.events = await r.json(); return; }
+    }
+  } catch (e) { /* 파일로 연 경우 */ }
+  store.mode = "local";
+  try { store.events = JSON.parse(localStorage.getItem(STORE_KEY) || "[]"); } catch (e) { store.events = []; }
+}
+function saveLocal() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(store.events)); } catch (e) { /* 저장 불가 */ }
+}
+async function addEvents(evs) {
+  store.events.push(...evs);
+  if (store.mode === "server") {
+    try {
+      const r = await fetch("api/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(evs) });
+      if (!r.ok) throw new Error(r.status);
+      return;
+    } catch (e) {
+      store.mode = "local";
+      toast("서버에 저장하지 못해 이 브라우저에 저장합니다");
+      paintSaveMode();
+    }
+  }
+  saveLocal();
+}
+function paintSaveMode() {
+  const s = $("#save-mode");
+  if (store.mode === "server") { s.textContent = "기록: 볼트에 저장"; s.className = "save"; s.title = "학습데스크 폴더의 풀이기록.jsonl"; }
+  else { s.textContent = "기록: 이 브라우저에만 저장"; s.className = "save local"; s.title = "study_desk.py open 으로 열면 볼트에 저장됩니다"; }
+}
+function attempts() { return store.events.filter(e => e.t === "attempt"); }
+function lastAttempt(qid) {
+  let last = null;
+  for (const e of store.events) if (e.t === "attempt" && e.qid === qid) last = e;
+  return last;
+}
+function attemptCount(qid) { return store.events.filter(e => e.t === "attempt" && e.qid === qid).length; }
+async function recordAttempt(q, chosen, unsure, extra = {}) {
+  const ev = {
+    t: "attempt", qid: q.id, lec: q.lec, src: q.src, kind: q.kind, concept: q.concept_id || "",
+    chosen, answer: q.answer, correct: chosen === q.answer, unsure: !!unsure,
+    round: extra.round || "연습", num: extra.num || 0, date: today(), at: Date.now(),
+  };
+  await addEvents([ev]);
+  return ev;
+}
+
+/* ───────── 개념 숙달 ───────── */
+function cardHistory(id) {
+  const out = [];
+  for (const e of store.events) {
+    if (e.t === "mark" && e.card === id) out.push({ at: e.at, level: e.level });
+    else if (e.t === "attempt" && e.concept === id) out.push({ at: e.at, level: !e.correct ? 0 : e.unsure ? 1 : 2 });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+function cardState(id) {
+  const h = cardHistory(id);
+  if (!h.length) return { level: null, due: null };
+  const last = h[h.length - 1];
+  let streak = 0;
+  for (let i = h.length - 1; i >= 0 && h[i].level === 2; i--) streak++;
+  const days = last.level === 0 ? 0 : last.level === 1 ? 1 : INTERVALS[Math.min(streak, INTERVALS.length - 1)];
+  return { level: last.level, due: last.at + days * DAY };
+}
+async function markCard(id, level) {
+  await addEvents([{ t: "mark", card: id, level, at: Date.now(), date: today() }]);
+}
+function lectureMeter(lec) {
+  const ids = Object.values(CARDS).filter(c => c.lec === lec && isConceptCard(c)).map(c => c.id);
+  const n = { 0: 0, 1: 0, 2: 0, none: 0 };
+  for (const id of ids) { const s = cardState(id).level; n[s == null ? "none" : s]++; }
+  const total = ids.length || 1;
+  return el("div", { class: "meter", title: `앎 ${n[2]} · 헷갈림 ${n[1]} · 모름 ${n[0]} · 안 봄 ${n.none}` },
+    el("i", { class: "k2", style: `width:${n[2] * 100 / total}%` }),
+    el("i", { class: "k1", style: `width:${n[1] * 100 / total}%` }),
+    el("i", { class: "k0", style: `width:${n[0] * 100 / total}%` }));
+}
+
+/* ───────── 코드 실행 (브라우저 안의 파이썬) ───────── */
+let pyReady = null;
+function loadPy() {
+  if (!pyReady) {
+    pyReady = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = PYODIDE;
+      s.onload = async () => {
+        try {
+          const py = await window.loadPyodide();
+          await py.loadPackage(["pandas", "numpy"]);
+          // pandas 가 내는 안내 경고(pyarrow 등)가 출력을 가리지 않게
+          await py.runPythonAsync("import warnings\nwarnings.filterwarnings('ignore')");
+          resolve(py);
+        } catch (e) { reject(e); }
+      };
+      s.onerror = () => reject(new Error("브라우저용 파이썬을 불러오지 못했습니다(인터넷 연결 확인)"));
+      document.head.append(s);
+    });
+    pyReady.catch(() => { pyReady = null; });
+  }
+  return pyReady;
+}
+async function runPython(code) {
+  const py = await loadPy();
+  let out = "";
+  py.setStdout({ batched: s => { out += s + "\n"; } });
+  py.setStderr({ batched: () => { /* 경고는 숨긴다 — 오류는 아래 catch 에서 보인다 */ } });
+  try {
+    await py.loadPackagesFromImports(code);
+    const r = await py.runPythonAsync(code);
+    if (r !== undefined && r !== null && !out.trim()) out = String(r);
+  } catch (e) {
+    const msg = String(e && e.message || e).trim().split("\n");
+    out += (out ? "\n" : "") + "⚠ " + msg.slice(-2).join("\n");
+  }
+  return out.trim() || "(출력 없음)";
+}
+function codeBlock(code, { runnable = true } = {}) {
+  const wrap = el("div", { class: "runbox" }, el("pre", {}, el("code", {}, code)));
+  if (!runnable) return wrap;
+  const out = el("pre", { class: "out", hidden: true });
+  const btn = el("button", {
+    class: "no-print", onclick: async () => {
+      btn.disabled = true;
+      out.hidden = false;
+      out.textContent = pyReady ? "실행 중…" : "브라우저용 파이썬을 처음 불러오는 중입니다(10~20초)…";
+      try { out.textContent = await runPython(code); }
+      catch (e) { out.textContent = "⚠ " + e.message; }
+      btn.disabled = false;
+      btn.textContent = "다시 실행";
+    },
+  }, "실행해 보기");
+  wrap.append(btn, out);
+  return wrap;
+}
+
+/* ───────── 화면 상태 ───────── */
+const ui = Object.assign({
+  view: "concept", lec: LECS.length ? LECS[0].lec : 0, openCards: {},
+  pf: { lec: "all", src: "all", kind: "all", state: "all" }, pIndex: 0,
+}, (() => { try { return JSON.parse(localStorage.getItem(UI_KEY) || "{}"); } catch (e) { return {}; } })());
+let practiceList = null;      // 복습에서 넘겨 준 문항 목록(없으면 필터로)
+let practiceShown = {};       // 이번에 고른 답 {qid: {chosen, unsure}}
+let currentSet = null;
+function saveUI() {
+  try { localStorage.setItem(UI_KEY, JSON.stringify({ view: ui.view, lec: ui.lec, pf: ui.pf, pIndex: ui.pIndex })); } catch (e) { /* 무시 */ }
+}
+function go(view, opts = {}) {
+  ui.view = view;
+  Object.assign(ui, opts);
+  saveUI();
+  render();
+}
+function render() {
+  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.view === ui.view));
+  const app = $("#app");
+  app.replaceChildren();
+  ({ concept: viewConcept, practice: viewPractice, set: viewSet, review: viewReview, stats: viewStats })[ui.view](app);
+}
+
+/* ───────── 개념 ───────── */
+function lecLabel(l) { return el("span", { class: "lt" }, el("b", {}, l.lec + "강"), l.title); }
+function viewConcept(app) {
+  const rail = el("ul", { class: "lec-list" });
+  for (const l of LECS) {
+    rail.append(el("li", {}, el("button", {
+      "aria-current": String(l.lec === ui.lec), onclick: () => go("concept", { lec: l.lec }),
+    }, lecLabel(l), lectureMeter(l.lec))));
+  }
+  const l = LEC[ui.lec] || LECS[0];
+  const body = el("div", { class: "scroll" });
+  if (l) fillLecture(body, l);
+  app.append(el("div", { class: "desk rail" },
+    el("section", { class: "pane" }, el("div", { class: "pane-head" }, "강의"), el("div", { class: "scroll", style: "padding:4px" }, rail)),
+    el("section", { class: "pane" }, body)));
+}
+function fillLecture(body, l) {
+  const concepts = [], practice = [], explain = [];
+  for (const g of l.groups) for (const c of g.items) (g.practice ? practice : g.explain ? explain : concepts).push(c);
+  const nq = QS.filter(q => q.lec === l.lec).length;
+  body.append(el("div", { class: "lec-head" },
+    el("h1", {}, `${l.lec}강 ${l.title}`),
+    el("p", {}, `개념 ${concepts.filter(isConceptCard).length}개 · 실습 ${practice.length}개 · 문항 ${nq}개`)),
+    el("div", { class: "row no-print", style: "margin-top:8px" },
+      el("button", { class: "primary", onclick: () => startPractice({ lec: l.lec }) }, `이 강 문제 풀기 (${nq})`),
+      el("button", { onclick: () => go("set", { setLecs: [l.lec] }) }, "이 강으로 세트 만들기")));
+  if (l.summary.length) {
+    body.append(el("section", { class: "block" }, el("h2", {}, "한눈에 정리"),
+      el("ul", { class: "summary" }, l.summary.map(s => el("li", { html: inline(esc(s)) })))));
+  }
+  if (l.pairs.length) {
+    body.append(el("section", { class: "block" },
+      el("h2", {}, "헷갈리는 짝", el("span", { class: "count" }, "비슷한 것끼리 한 표에")),
+      l.pairs.map(pairTable)));
+  }
+  if (concepts.length) {
+    body.append(el("section", { class: "block" }, el("h2", {}, "개념", el("span", { class: "count" }, concepts.length + "개")),
+      concepts.map(c => cardView(c))));
+  }
+  if (practice.length) {
+    body.append(el("section", { class: "block" }, el("h2", {}, "실습", el("span", { class: "count" }, practice.length + "개")),
+      practice.map(c => cardView(c, { practice: true }))));
+  }
+  if (explain.length) {
+    body.append(el("section", { class: "block" }, el("h2", {}, "이해하기 쉽게 설명"), explain.map(c => cardView(c, { practice: true }))));
+  }
+  if (l.checklist.length) {
+    body.append(el("section", { class: "block" }, el("h2", {}, "떠올려 보기", el("span", { class: "count" }, "보지 말고 소리 내어 답해 보세요")),
+      el("ol", { class: "checklist" }, l.checklist.map(s => el("li", { html: inline(esc(s)) })))));
+  }
+}
+function pairTable(p) {
+  const cols = p.cols || [];
+  return el("div", { class: "pair" },
+    el("h3", {}, p.title || ""),
+    el("table", {},
+      el("thead", {}, el("tr", {}, cols.map(c => el("th", {}, c)))),
+      el("tbody", {}, (p.rows || []).map(r => el("tr", {}, r.map((v, i) => el(i ? "td" : "th", { html: inline(esc(v)) })))))),
+    p.trap ? el("div", { class: "trap", html: "<b>함정</b> " + inline(esc(p.trap)) }) : null);
+}
+function cardView(c, { practice = false, open = false, marks = !practice } = {}) {
+  const st = cardState(c.id);
+  const d = el("details", { class: "card", id: "card-" + c.id });
+  if (open || ui.openCards[c.id]) d.open = true;
+  d.addEventListener("toggle", () => { ui.openCards[c.id] = d.open; });
+  d.append(el("summary", {}, marks ? el("span", { class: "dot " + (st.level == null ? "" : "k" + st.level) }) : null,
+    practice ? el("span", { class: "chip gray" }, "실습") : null, c.name));
+  const body = el("div", { class: "card-body" });
+  const field = (label, text, cls) => text ? el("div", { class: "field " + (cls || "") }, el("b", {}, label), el("div", { html: md(text) })) : null;
+  body.append(
+    field(practice ? "설명" : "쉬운 정의", c.define),
+    field("왜 필요한가", c.why),
+    field("비유·예시", c.analogy),
+    field("헷갈리기 쉬운 점", c.confuse, "confuse"));
+  if (c.text) body.append(el("div", { class: "field", html: md(c.text) }));
+  for (const code of c.code || []) body.append(codeBlock(code));
+  if (c.img) {
+    const box = el("div", { class: "slide", hidden: true });
+    const tbtn = el("button", {
+      onclick: () => {
+        if (!box.firstChild) box.append(el("img", { src: "img/" + c.img, alt: c.name + " 강의 화면", loading: "lazy" }));
+        box.hidden = !box.hidden;
+        tbtn.textContent = box.hidden ? "강의 화면 보기" : "강의 화면 접기";
+      },
+    }, "강의 화면 보기");
+    body.append(el("div", { class: "row" }, tbtn, c.ts ? el("span", { class: "muted" }, "🎬 " + c.ts) : null), box);
+  }
+  if (marks) {
+    const seg = el("div", { class: "seg", role: "group", "aria-label": "이 개념을 얼마나 아나요" });
+    LEVEL_NAME.forEach((name, lv) => seg.append(el("button", {
+      class: "k" + lv, "aria-pressed": String(st.level === lv),
+      onclick: async () => { await markCard(c.id, lv); refreshCard(c); },
+    }, name)));
+    const qn = (QS_BY_CARD[c.id] || []).length;
+    body.append(el("div", { class: "card-foot no-print" }, seg,
+      qn ? el("button", { onclick: () => startPractice({ ids: QS_BY_CARD[c.id] }) }, `이 개념 문제 풀기 (${qn})`) : null));
+  } else {
+    const qn = (QS_BY_CARD[c.id] || []).length;
+    if (qn) body.append(el("div", { class: "card-foot no-print" }, el("button", { onclick: () => startPractice({ ids: QS_BY_CARD[c.id] }) }, `관련 문제 풀기 (${qn})`)));
+  }
+  d.append(body);
+  return d;
+}
+function refreshCard(c) {
+  const old = document.getElementById("card-" + c.id);
+  if (old) { ui.openCards[c.id] = true; old.replaceWith(cardView(c, { practice: c.practice, marks: true })); }
+  const cur = document.querySelector(`.lec-list button[aria-current=true] .meter`);
+  if (cur) cur.replaceWith(lectureMeter(c.lec));
+}
+
+/* ───────── 연습 ───────── */
+function startPractice({ lec, ids } = {}) {
+  practiceShown = {};
+  if (ids) { practiceList = ids.slice(); ui.pIndex = 0; }
+  else { practiceList = null; ui.pf = { lec: lec != null ? String(lec) : "all", src: "all", kind: "all", state: "all" }; ui.pIndex = 0; }
+  go("practice");
+}
+function filtered() {
+  if (practiceList) return practiceList.map(id => Q[id]).filter(Boolean);
+  const f = ui.pf;
+  return QS.filter(q => {
+    if (f.lec !== "all" && String(q.lec) !== f.lec) return false;
+    if (f.src !== "all" && q.src !== f.src) return false;
+    if (f.kind !== "all" && q.kind !== f.kind) return false;
+    if (f.state !== "all") {
+      const a = lastAttempt(q.id);
+      if (f.state === "new" && a) return false;
+      if (f.state === "wrong" && !(a && !a.correct)) return false;
+      if (f.state === "unsure" && !(a && a.unsure)) return false;
+    }
+    return true;
+  });
+}
+function viewPractice(app) {
+  const list = filtered();
+  ui.pIndex = Math.max(0, Math.min(ui.pIndex, list.length - 1));
+  const sel = (key, opts) => {
+    const s = el("select", { onchange: () => { ui.pf[key] = s.value; ui.pIndex = 0; practiceShown = {}; saveUI(); render(); } },
+      opts.map(([v, t]) => el("option", { value: v, selected: ui.pf[key] === v }, t)));
+    return s;
+  };
+  const srcs = [...new Set(QS.map(q => q.src))];
+  const bar = el("div", { class: "bar" });
+  if (practiceList) {
+    bar.append(el("span", { class: "chip" }, `골라 둔 문항 ${practiceList.length}개`),
+      el("button", { onclick: () => { practiceList = null; ui.pIndex = 0; render(); } }, "전체 문항으로"));
+  } else {
+    bar.append(
+      el("label", {}, "강", sel("lec", [["all", "전체"], ...LECS.map(l => [String(l.lec), `${l.lec}강 ${l.title}`])])),
+      el("label", {}, "출처", sel("src", [["all", "전체"], ...srcs.map(s => [s, s])])),
+      el("label", {}, "유형", sel("kind", [["all", "전체"], ["concept", "개념"], ["code", "코드"]])),
+      el("label", {}, "상태", sel("state", [["all", "전체"], ["new", "안 푼 것"], ["wrong", "틀린 것"], ["unsure", "헷갈린 것"]])));
+  }
+  bar.append(el("span", { class: "grow" }),
+    el("span", { class: "muted" }, list.length ? `${ui.pIndex + 1} / ${list.length}` : "0"),
+    el("button", { onclick: () => step(-1), disabled: ui.pIndex <= 0 }, "이전"),
+    el("button", { onclick: () => step(1), disabled: ui.pIndex >= list.length - 1 }, "다음"));
+  app.append(bar);
+  const q = list[ui.pIndex];
+  if (!q) {
+    app.append(el("div", { class: "desk" }, el("div", { class: "pane" }, el("div", { class: "scroll placeholder" }, "조건에 맞는 문항이 없습니다."))));
+    return;
+  }
+  const left = el("div", { class: "scroll" }), right = el("div", { class: "scroll" });
+  app.append(el("div", { class: "desk two" },
+    el("section", { class: "pane" }, el("div", { class: "pane-head" }, "문제", el("span", { class: "kbd" }, el("kbd", {}, "1"), "~", el("kbd", {}, "4"), " 답 · ", el("kbd", {}, "?"), " 헷갈림 · ", el("kbd", {}, "←"), el("kbd", {}, "→"), " 이동")), left),
+    el("section", { class: "pane" }, el("div", { class: "pane-head" }, "해설과 개념"), right)));
+  drawQuestion(left, right, q);
+}
+function step(d) {
+  const list = filtered();
+  ui.pIndex = Math.max(0, Math.min(list.length - 1, ui.pIndex + d));
+  saveUI();
+  render();
+}
+function qMeta(q) {
+  const kind = q.kind === "code" ? "코드" + (q.ctype ? " · " + q.ctype : "") : "개념";
+  const n = attemptCount(q.id), last = lastAttempt(q.id);
+  return el("div", { class: "q-meta" },
+    el("span", { class: "chip" }, q.lec + "강"),
+    el("span", { class: "chip gray" }, q.src + (q.exam ? " · " + q.exam : "")),
+    el("span", { class: "chip gray" }, kind),
+    q.verified && q.verified.startsWith("AI 풀이") ? el("span", { class: "chip warn" }, q.verified) : null,
+    n ? el("span", { class: "chip " + (last.correct ? "" : "warn") }, `${n}번 풂 · 지난번 ${last.correct ? "맞음" : "틀림"}`) : el("span", { class: "chip gray" }, "처음"));
+}
+function questionBody(q) {
+  const box = el("div", {});
+  box.append(el("p", { class: "stem", html: inline(esc(q.stem)) }));
+  if (q.sheet_img) box.append(el("img", { class: "q-img", src: "img/" + q.sheet_img, alt: "원본 시험지" }));
+  if (q.intro) box.append(el("div", { class: "field", html: md(q.intro) }));
+  if (q.intro_img) box.append(el("img", { class: "q-img", src: "img/" + q.intro_img, alt: "지문 그림" }));
+  if (q.code) box.append(el("pre", {}, el("code", {}, q.code)));
+  return box;
+}
+function drawQuestion(left, right, q) {
+  const shown = practiceShown[q.id];
+  left.append(qMeta(q), questionBody(q));
+  const unsureBox = el("input", { type: "checkbox", id: "unsure" });
+  if (shown) unsureBox.checked = shown.unsure;
+  const opts = el("div", { class: "options" });
+  q.options.forEach((text, i) => {
+    const n = i + 1;
+    const cls = ["opt"];
+    if (shown) { cls.push("locked"); if (n === q.answer) cls.push("correct"); else if (n === shown.chosen) cls.push("wrong"); }
+    opts.append(el("button", { class: cls.join(" "), onclick: () => choose(q, n) },
+      el("span", { class: "no" }, CIRCLED[i]), el("span", { class: "tx", html: inline(esc(text)) })));
+  });
+  left.append(opts, el("label", { class: "unsure", for: "unsure" }, unsureBox, "헷갈려요(?) — 답을 고르기 전에 표시"));
+  if (shown) left.append(el("div", { class: "row", style: "margin-top:12px" },
+    el("button", { onclick: () => { delete practiceShown[q.id]; render(); } }, "다시 풀기"),
+    el("button", { class: "primary", onclick: () => step(1) }, "다음 문제")));
+  if (!shown) {
+    right.append(el("p", { class: "placeholder" }, "답을 고르면 해설과 관련 개념이 여기에 나옵니다."));
+    return;
+  }
+  right.append(feedback(q, shown.chosen));
+}
+async function choose(q, n) {
+  if (practiceShown[q.id]) return;
+  const unsure = $("#unsure") && $("#unsure").checked;
+  practiceShown[q.id] = { chosen: n, unsure };
+  await recordAttempt(q, n, unsure);
+  render();
+}
+function feedback(q, chosen) {
+  const box = el("div", {});
+  const ok = chosen === q.answer;
+  box.append(el("div", { class: "result " + (ok ? "ok" : "no") },
+    ok ? "맞았어요" : "틀렸어요",
+    el("small", {}, `정답 ${CIRCLED[q.answer - 1]}` + (ok ? "" : ` · 고른 답 ${CIRCLED[chosen - 1]}`))));
+  if (!ok && q.notes && q.notes[chosen - 1]) box.append(el("div", { class: "field confuse" }, el("b", {}, "고른 보기는"), el("div", { html: md(q.notes[chosen - 1]) })));
+  if (q.why) box.append(el("h3", { class: "sub" }, "해설"), el("div", { html: md(q.why) }));
+  else if (q.verified) box.append(el("p", { class: "muted" }, "정답 출처: " + q.verified));
+  if (q.notes && q.notes.some(Boolean)) {
+    box.append(el("h3", { class: "sub" }, "보기별 판단"),
+      el("ul", { class: "notes" }, q.notes.map((t, i) => el("li", { class: i + 1 === q.answer ? "ans" : i + 1 === chosen ? "pick" : "" },
+        el("span", { class: "no" }, CIRCLED[i]), el("span", { html: md(t) })))));
+  }
+  if (q.code) {
+    box.append(el("h3", { class: "sub" }, "직접 돌려 보기"), codeBlock(q.code));
+  }
+  const c = CARDS[q.concept_id];
+  if (c) {
+    box.append(el("div", { class: "mini" },
+      el("h4", {}, "관련 개념 · ", c.lec + "강 ", c.name),
+      c.define ? el("div", { html: md(c.define) }) : null,
+      c.confuse ? el("div", { class: "field confuse" }, el("b", {}, "헷갈리기 쉬운 점"), el("div", { html: md(c.confuse) })) : null,
+      el("div", { class: "row", style: "margin-top:8px" },
+        el("button", { onclick: () => openCard(c) }, "개념 화면에서 보기"))));
+  }
+  if (q.verified && !q.verified.startsWith("AI 풀이")) box.append(el("p", { class: "muted", style: "font-size:.82rem;margin-top:14px" }, "검증: " + q.verified));
+  return box;
+}
+function openCard(c) {
+  ui.openCards[c.id] = true;
+  go("concept", { lec: c.lec });
+  setTimeout(() => { const n = document.getElementById("card-" + c.id); if (n) n.scrollIntoView({ block: "start", behavior: "smooth" }); }, 30);
+}
+
+/* ───────── 세트 ───────── */
+function parseAnswers(text, n) {
+  const raw = String(text || "");
+  const bad = [...new Set(raw.replace(/[\s1-4?？]/g, "").split(""))].filter(Boolean);
+  if (bad.length) return { error: `1~4 와 ? 만 쓸 수 있어요(읽지 못한 글자: ${bad.join(" ")})` };
+  const out = [];
+  for (const ch of raw.replace(/\s/g, "")) {
+    if (ch === "?" || ch === "？") {
+      if (!out.length) return { error: "? 는 숫자 바로 뒤에 붙여 주세요" };
+      out[out.length - 1].unsure = true;
+    } else out.push({ chosen: Number(ch), unsure: false });
+  }
+  if (out.length !== n) return { error: `${n}문항인데 ${out.length}개가 입력됐어요. 다시 입력해 주세요`, partial: out };
+  return { answers: out };
+}
+function canShuffle(q) { return !q.options.some(t => /[①-④]|모두|위의/.test(t)) && !q.sheet_img; }
+function buildSet({ lecs, count, srcs, freshFirst }) {
+  const pool = QS.filter(q => lecs.includes(q.lec) && srcs.includes(q.src) && q.answer >= 1);
+  const fresh = q => !lastAttempt(q.id);
+  const order = arr => freshFirst ? [...shuffle(arr.filter(fresh)), ...shuffle(arr.filter(q => !fresh(q)))] : shuffle(arr);
+  const code = order(pool.filter(q => q.kind === "code")), con = order(pool.filter(q => q.kind !== "code"));
+  const wantCode = Math.min(code.length, Math.round(count / 3));
+  let picked = [...code.slice(0, wantCode), ...con.slice(0, count - wantCode)];
+  if (picked.length < count) picked.push(...[...code, ...con].filter(q => !picked.includes(q)).slice(0, count - picked.length));
+  picked = shuffle(picked).sort((a, b) => a.lec - b.lec);
+  // 정답 번호가 ①~④ 에 고르게 가도록 보기 차례를 바꾼다(정답 보기와 해설은 그대로)
+  const targets = shuffle(picked.map((_, i) => (i % 4) + 1));
+  const items = picked.map((q, i) => {
+    let perm = [0, 1, 2, 3];
+    if (canShuffle(q)) {
+      const a = q.answer - 1, rest = shuffle([0, 1, 2, 3].filter(x => x !== a));
+      rest.splice(targets[i] - 1, 0, a);
+      perm = rest;
+    }
+    return { qid: q.id, perm, answer: perm.indexOf(q.answer - 1) + 1 };
+  });
+  const parts = count === 25 ? [items.slice(0, 12), items.slice(12)] : [items];
+  const stamp = new Date();
+  const round = `S${stamp.toISOString().slice(2, 10).replace(/-/g, "")}-${String(stamp.getHours()).padStart(2, "0")}${String(stamp.getMinutes()).padStart(2, "0")}`;
+  return { round, parts: parts.map((p, i) => ({ name: parts.length > 1 ? (i ? "2부" : "1부") : "", items: p, result: null })) };
+}
+function viewSet(app) {
+  const page = el("div", { class: "scroll page", style: "margin:0 auto;width:100%" });
+  app.append(el("div", { class: "desk", style: "grid-template-columns:minmax(0,1fr)" }, el("section", { class: "pane" }, page)));
+  if (!currentSet) return setSetup(page);
+  const bar = el("div", { class: "row no-print", style: "margin-bottom:8px" },
+    el("strong", {}, `세트 ${currentSet.round}`),
+    el("span", { class: "grow" }),
+    el("button", { onclick: () => window.print() }, "인쇄"),
+    el("button", { onclick: () => { currentSet = null; render(); } }, "새 세트"));
+  page.append(bar);
+  let num = 0;
+  currentSet.parts.forEach(part => {
+    const sheet = el("div", { class: "sheet" });
+    if (part.name) sheet.append(el("h2", { class: "part" }, `${part.name} (${part.items.length}문항)`));
+    const start = num;
+    part.items.forEach(it => {
+      num++;
+      const q = Q[it.qid];
+      sheet.append(el("div", { class: "sq" },
+        el("p", { class: "stem", html: `${num}. ` + inline(esc(q.stem)) }),
+        q.sheet_img ? el("img", { class: "q-img", src: "img/" + q.sheet_img, alt: "원본 시험지" }) : null,
+        q.intro ? el("div", { class: "field", html: md(q.intro) }) : null,
+        q.intro_img ? el("img", { class: "q-img", src: "img/" + q.intro_img, alt: "지문 그림" }) : null,
+        q.code ? el("pre", {}, el("code", {}, q.code)) : null,
+        el("ol", {}, it.perm.map((oi, k) => el("li", { html: `${CIRCLED[k]} ` + inline(esc(q.options[oi])) })))));
+    });
+    page.append(sheet);
+    page.append(part.result ? setResult(part, start) : answerBox(part, start));
+  });
+}
+function setSetup(page) {
+  const chosen = new Set(ui.setLecs || []);
+  const grid = el("div", { class: "lec-grid" });
+  for (const l of LECS) {
+    const n = QS.filter(q => q.lec === l.lec).length;
+    const cb = el("input", { type: "checkbox", value: l.lec, checked: chosen.has(l.lec), "aria-label": `${l.lec}강 ${l.title}` });
+    grid.append(el("label", {}, cb, `${l.lec}강 ${l.title}`, el("span", { class: "muted" }, ` (${n})`)));
+  }
+  const count = el("select", {}, [10, 15, 20, 25].map(n => el("option", { value: n, selected: n === 20 }, n === 25 ? "25 (12 + 13)" : String(n))));
+  const srcs = [...new Set(QS.map(q => q.src))];
+  const srcBoxes = srcs.map(s => el("label", { class: "unsure" }, el("input", { type: "checkbox", value: s, checked: true, "aria-label": s }), s));
+  const fresh = el("input", { type: "checkbox", checked: true, "aria-label": "안 푼 문제 먼저" });
+  page.append(el("div", { class: "set-setup" },
+    el("h2", { style: "margin:0" }, "세트 만들기"),
+    el("p", { class: "muted", style: "margin:0" }, "코드 문항은 1/3, 정답 번호는 ①~④ 가 고르게 나오도록 섞습니다. 풀고 나서 답을 한 줄로 입력하면 채점합니다."),
+    el("div", { class: "row" }, el("button", { onclick: () => grid.querySelectorAll("input").forEach(i => { i.checked = true; }) }, "모두"),
+      el("button", { onclick: () => grid.querySelectorAll("input").forEach(i => { i.checked = false; }) }, "비우기")),
+    grid,
+    el("div", { class: "row" }, el("label", { class: "unsure" }, "문항 수 ", count), ...srcBoxes,
+      el("label", { class: "unsure" }, fresh, "안 푼 문제 먼저")),
+    el("div", {}, el("button", {
+      class: "primary", onclick: () => {
+        const lecs = [...grid.querySelectorAll("input:checked")].map(i => Number(i.value));
+        const ss = srcBoxes.map(l => l.querySelector("input")).filter(i => i.checked).map(i => i.value);
+        if (!lecs.length) return toast("강을 하나 이상 고르세요");
+        if (!ss.length) return toast("출처를 하나 이상 고르세요");
+        currentSet = buildSet({ lecs, count: Number(count.value), srcs: ss, freshFirst: fresh.checked });
+        const n = currentSet.parts.reduce((a, p) => a + p.items.length, 0);
+        if (!n) { currentSet = null; return toast("고른 강에 문항이 없습니다"); }
+        if (n < Number(count.value)) toast(`문항이 모자라 ${n}문항으로 만들었습니다`);
+        ui.setLecs = lecs;
+        render();
+      },
+    }, "세트 만들기"))));
+}
+function answerBox(part, start) {
+  const ta = el("textarea", { placeholder: "예: 3 2 41324112  (헷갈린 문항은 숫자 뒤에 ?)", "aria-label": "답 입력" });
+  const info = el("div", { class: "parsed" }, `${start + 1}~${start + part.items.length}번 답을 차례로 입력하세요`);
+  ta.addEventListener("input", () => {
+    const r = parseAnswers(ta.value, part.items.length);
+    const list = r.answers || r.partial || [];
+    info.textContent = r.error && !r.partial ? r.error
+      : list.map((a, i) => `${start + i + 1}:${a.chosen}${a.unsure ? "?" : ""}`).join("  ") + (r.error ? `   — ${r.error}` : "");
+  });
+  return el("div", { class: "answer-box no-print" }, ta, info,
+    el("button", {
+      class: "primary", onclick: async () => {
+        const r = parseAnswers(ta.value, part.items.length);
+        if (r.error) { info.textContent = r.error; return toast(r.error); }
+        const evs = [];
+        part.result = part.items.map((it, i) => {
+          const a = r.answers[i], q = Q[it.qid];
+          const chosenOrig = it.perm[a.chosen - 1] + 1;   // 섞기 전 보기 번호
+          const correct = a.chosen === it.answer;
+          evs.push({
+            t: "attempt", qid: q.id, lec: q.lec, src: q.src, kind: q.kind, concept: q.concept_id || "",
+            chosen: chosenOrig, answer: q.answer, correct, unsure: a.unsure,
+            round: currentSet.round + (part.name ? "-" + part.name : ""), num: start + i + 1,
+            date: today(), at: Date.now(),
+          });
+          return { chosen: a.chosen, unsure: a.unsure, correct };
+        });
+        await addEvents(evs);
+        render();
+      },
+    }, "채점"));
+}
+function setResult(part, start) {
+  const res = part.result;
+  const tally = kind => {
+    const idx = part.items.map((it, i) => i).filter(i => (Q[part.items[i].qid].kind === "code") === (kind === "code"));
+    return [idx.filter(i => res[i].correct).length, idx.length];
+  };
+  const right = res.filter(r => r.correct).length;
+  const [cc, cn] = tally("concept"), [kc, kn] = tally("code");
+  const box = el("div", { class: "answer-box", style: "position:static" });
+  box.append(el("p", { class: "score-line" }, `점수 ${right}/${res.length} (${pct(right, res.length)}) · 개념 ${cc}/${cn} · 코드 ${kc}/${kn}`));
+  const lucky = res.map((r, i) => r.correct && r.unsure ? start + i + 1 : 0).filter(Boolean);
+  if (lucky.length) box.append(el("p", { class: "muted" }, `?를 붙였지만 맞은 문항: ${lucky.join(", ")}번 — 다시 흔들릴 수 있으니 해설을 한 번 더 보세요`));
+  const wrong = res.map((r, i) => r.correct ? -1 : i).filter(i => i >= 0);
+  if (!wrong.length) box.append(el("p", {}, "모두 맞았어요."));
+  for (const i of wrong) {
+    const it = part.items[i], q = Q[it.qid], r = res[i];
+    const orig = it.perm[r.chosen - 1];
+    const c = CARDS[q.concept_id];
+    box.append(el("div", { class: "wrong-item" },
+      el("h4", {}, `${start + i + 1}번 · 정답 ${CIRCLED[it.answer - 1]} · 고른 답 ${CIRCLED[r.chosen - 1]}${r.unsure ? " (?)" : ""}`),
+      q.notes && q.notes[orig] ? el("div", { class: "field confuse" }, el("b", {}, "고른 보기는"), el("div", { html: md(q.notes[orig]) })) : null,
+      q.why ? el("div", { html: md(q.why) }) : el("p", { class: "muted" }, "정답 출처: " + (q.verified || "")),
+      c ? el("div", { class: "row", style: "margin-top:6px" }, el("button", { onclick: () => openCard(c) }, `개념: ${c.lec}강 ${c.name}`)) : null));
+  }
+  return box;
+}
+
+/* ───────── 복습 ───────── */
+function viewReview(app) {
+  const now = Date.now();
+  // 코드 문항은 실습 카드에 이어지므로 실습 카드도 복습에 넣는다(덧붙인 풀이 카드는 뺀다)
+  const due = Object.values(CARDS).filter(c => !c.explain).map(c => ({ c, s: cardState(c.id) }))
+    .filter(x => x.s.level != null && x.s.due <= now).sort((a, b) => a.s.level - b.s.level || a.s.due - b.s.due);
+  const retry = QS.filter(q => { const a = lastAttempt(q.id); return a && (!a.correct || a.unsure); });
+  const left = el("div", { class: "scroll" }), right = el("div", { class: "scroll" });
+  if (!due.length) left.append(el("p", { class: "placeholder" }, "오늘 다시 볼 개념이 없습니다. 개념 카드에서 '모름·헷갈림·앎' 을 눌러 두거나 문제를 풀면, 잊을 때쯤 여기에 다시 나옵니다."));
+  for (const { c } of due) left.append(cardView(c, { practice: c.practice, marks: true }));
+  if (!retry.length) right.append(el("p", { class: "placeholder" }, "다시 풀 문제가 없습니다."));
+  else {
+    right.append(el("div", { class: "row", style: "margin-bottom:10px" }, el("button", { class: "primary", onclick: () => startPractice({ ids: retry.map(q => q.id) }) }, `이 문제들 풀기 (${retry.length})`)));
+    for (const q of retry) {
+      const a = lastAttempt(q.id);
+      right.append(el("div", { class: "wrong-item" },
+        el("div", { class: "q-meta" }, el("span", { class: "chip" }, q.lec + "강"), el("span", { class: "chip " + (a.correct ? "warn" : "") }, a.correct ? "맞았지만 헷갈림" : "틀림"), el("span", { class: "chip gray" }, q.kind === "code" ? "코드" : "개념")),
+        el("div", { html: inline(esc(q.stem)) })));
+    }
+  }
+  app.append(el("div", { class: "desk two" },
+    el("section", { class: "pane" }, el("div", { class: "pane-head" }, `오늘 볼 개념 (${due.length})`), left),
+    el("section", { class: "pane" }, el("div", { class: "pane-head" }, `다시 풀 문제 (${retry.length})`), right)));
+}
+
+/* ───────── 기록 ───────── */
+function viewStats(app) {
+  const all = attempts();
+  const page = el("div", { class: "scroll page", style: "margin:0 auto;width:100%" });
+  app.append(el("div", { class: "desk", style: "grid-template-columns:minmax(0,1fr)" }, el("section", { class: "pane" }, page)));
+  const ok = all.filter(a => a.correct).length;
+  const solved = new Set(all.map(a => a.qid)).size;
+  const marked = all.filter(a => a.unsure);
+  const known = Object.values(CARDS).filter(isConceptCard).filter(c => cardState(c.id).level === 2).length;
+  const totalCards = Object.values(CARDS).filter(isConceptCard).length;
+  page.append(el("div", { class: "big" },
+    el("div", {}, el("b", {}, all.length), el("span", {}, "푼 횟수")),
+    el("div", {}, el("b", {}, `${solved}/${QS.length}`), el("span", {}, "한 번이라도 푼 문항")),
+    el("div", {}, el("b", {}, pct(ok, all.length)), el("span", {}, "정답률")),
+    el("div", {}, el("b", {}, pct(marked.filter(a => a.correct).length, marked.length)), el("span", {}, `? 표시 문항 정답률 (${marked.length})`)),
+    el("div", {}, el("b", {}, `${known}/${totalCards}`), el("span", {}, "'앎' 개념"))));
+  const rows = LECS.map(l => {
+    const a = all.filter(x => x.lec === l.lec);
+    const k = a.filter(x => x.kind === "code"), c = a.filter(x => x.kind !== "code");
+    const n = QS.filter(q => q.lec === l.lec).length;
+    return el("tr", {}, el("td", {}, `${l.lec}강 ${l.title}`), el("td", {}, `${new Set(a.map(x => x.qid)).size}/${n}`),
+      el("td", {}, pct(a.filter(x => x.correct).length, a.length)),
+      el("td", {}, pct(c.filter(x => x.correct).length, c.length)),
+      el("td", {}, pct(k.filter(x => x.correct).length, k.length)));
+  });
+  page.append(el("h2", {}, "강별"), el("table", { class: "stats" },
+    el("thead", {}, el("tr", {}, ["강", "푼 문항", "정답률", "개념", "코드"].map(h => el("th", {}, h)))), el("tbody", {}, rows)));
+  const wrongBy = {};
+  for (const a of all) if (!a.correct && a.concept) wrongBy[a.concept] = (wrongBy[a.concept] || 0) + 1;
+  const repeat = Object.entries(wrongBy).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]);
+  page.append(el("h2", {}, "반복해서 틀린 개념"));
+  if (!repeat.length) page.append(el("p", { class: "muted" }, "아직 없습니다."));
+  else page.append(el("ul", {}, repeat.map(([id, n]) => {
+    const c = CARDS[id];
+    return el("li", {}, el("button", { onclick: () => openCard(c) }, `${c.lec}강 ${c.name}`), ` — ${n}번 틀림`);
+  })));
+  const rounds = {};
+  for (const a of all) if (a.round && a.round !== "연습") (rounds[a.round] ||= []).push(a);
+  const rlist = Object.entries(rounds).sort((a, b) => (b[1][0].at || 0) - (a[1][0].at || 0)).slice(0, 15);
+  page.append(el("h2", {}, "최근 세트"));
+  if (!rlist.length) page.append(el("p", { class: "muted" }, "아직 없습니다."));
+  else page.append(el("table", { class: "stats" }, el("thead", {}, el("tr", {}, ["세트", "날짜", "점수"].map(h => el("th", {}, h)))),
+    el("tbody", {}, rlist.map(([r, a]) => el("tr", {}, el("td", {}, r), el("td", {}, a[0].date || ""), el("td", {}, `${a.filter(x => x.correct).length}/${a.length}`))))));
+  page.append(el("div", { class: "row", style: "margin-top:18px" },
+    el("button", {
+      onclick: () => {
+        const blob = new Blob([store.events.map(e => JSON.stringify(e)).join("\n")], { type: "application/json" });
+        const a = el("a", { href: URL.createObjectURL(blob), download: `풀이기록-${D.course}.jsonl` });
+        document.body.append(a); a.click(); a.remove();
+      },
+    }, "기록 내보내기")));
+}
+
+/* ───────── 시작 ───────── */
+document.addEventListener("keydown", e => {
+  if (ui.view !== "practice" || e.target.matches("input, textarea, select")) return;
+  if (["1", "2", "3", "4"].includes(e.key)) {
+    const q = filtered()[ui.pIndex];
+    if (q) { e.preventDefault(); choose(q, Number(e.key)); }
+  } else if (e.key === "?" || e.key === "/") {
+    const u = $("#unsure"); if (u && !u.disabled) { u.checked = !u.checked; e.preventDefault(); }
+  } else if (e.key === "ArrowRight" || e.key === "Enter") { step(1); }
+  else if (e.key === "ArrowLeft") { step(-1); }
+});
+for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => { if (b.dataset.view === "practice") practiceList = null; go(b.dataset.view); });
+(async function start() {
+  $("#course-name").textContent = D.course ? D.course + " · 학습 데스크" : "학습 데스크";
+  document.title = (D.course || "학습") + " 데스크";
+  $("#built").textContent = D.built ? "만든 시각 " + D.built : "";
+  await loadEvents();
+  paintSaveMode();
+  render();
+})();
