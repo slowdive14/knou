@@ -51,7 +51,8 @@ _HEAD_RE = re.compile(r"^#{1,6}\s")
 _BOLD_RE = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
 _UNDER_BOLD_RE = re.compile(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)")
 _CODE_SPAN_RE = re.compile(r"(`+)(.+?)\1|\$[^$\n]+\$")
-_ITALIC_RE = re.compile(r"(?<![*\\])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?!\*)")
+# 여는 * 앞에 글자가 붙어 있으면 기울임이 아니다('B*트리는 … B* 트리' 의 별표는 이름)
+_ITALIC_RE = re.compile(r"(?<![\w*\\])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?!\*)")
 # '교재 p.5', '교재 p.34-35', '교재 p. 13~17' — 괄호 안팎 모두
 _PAGE_RE = re.compile(r"교재\s*p\.?\s*(\d{1,3})(?:\s*[~∼\-–]\s*\d{1,3})?")
 PDF_DIR = "_강의록"           # 노트 폴더 안 강의록 PDF 를 두는 곳
@@ -69,32 +70,66 @@ def _segments(lines):
     return out
 
 
+def _quote(ln: str):
+    """('> ' 머리, 나머지) — 콜아웃 안 줄이면 머리가 붙는다."""
+    m = re.match(r"^>[ \t]?", ln)
+    return (m.group(0), ln[m.end():]) if m else ("", ln)
+
+
 def fix_tables(md: str) -> str:
     """표 앞뒤에 빈 줄을 넣는다(옵시디언은 붙어 있으면 표로 그리지 않는다).
 
+    콜아웃 안의 표도 같다 — 빈 줄 대신 '>' 줄을 넣는다.
     목록 항목 아래 들여 쓴 표('*   2x2 분할표:' 다음 '    | | 환자군 |')는 빈
     줄을 넣어도 옵시디언이 글자로 보여 주었다(실측) → 들여쓰기를 걷어 맨 앞으로 뺀다.
     """
     lines = str(md or "").split("\n")
-    segs = _segments(lines)
+    segs = [(code, *_quote(ln)) for code, ln in _segments(lines)]
+    row = lambda i: (not segs[i][0] and _TABLE_ROW_RE.match(segs[i][2]))  # noqa: E731
     out = []
     in_table = False
-    for i, (code, ln) in enumerate(segs):
-        starts = (not code and _TABLE_ROW_RE.match(ln)
-                  and i + 1 < len(segs) and _TABLE_SEP_RE.match(segs[i + 1][1])
-                  and not (i and _TABLE_ROW_RE.match(segs[i - 1][1])))
+    for i, (code, head, body) in enumerate(segs):
+        starts = (row(i) and i + 1 < len(segs) and segs[i + 1][1] == head
+                  and _TABLE_SEP_RE.match(segs[i + 1][2])
+                  and not (i and row(i - 1) and segs[i - 1][1] == head))
         if starts:
             in_table = True
-            if out and out[-1].strip():
-                out.append("")
-        elif in_table and (code or not _TABLE_ROW_RE.match(ln)):
+            # 상자 제목 줄 바로 아래 표는 그대로 그려진다(실측) — 그때는 넣지 않는다
+            if (out and _quote(out[-1])[1].strip()
+                    and not re.match(r"^>\s*\[!", out[-1])):
+                out.append(head.rstrip())
+        elif in_table and not row(i):
             in_table = False
-        out.append(ln.strip() if in_table else ln)
-        ends = (in_table and i + 1 < len(segs)
-                and segs[i + 1][1].strip() and not _TABLE_ROW_RE.match(segs[i + 1][1]))
+        out.append(head + body.strip() if in_table else head + body)
+        ends = (in_table and i + 1 < len(segs) and segs[i + 1][2].strip()
+                and not row(i + 1))
         if ends:
-            out.append("")
+            out.append(head.rstrip())
     return "\n".join(out)
+
+
+_IMG_LINE_RE = re.compile(r"^\s*!\[")
+
+
+def _sandwich_end(lines, j) -> int:
+    """j 부터 다음 칸 줄 바로 앞까지가 두 칸 사이에 낀 글이면 그 칸 줄 번호, 아니면 j.
+
+    '**쉬운 정의**: 한 문장.' 다음 빈 줄 뒤에 '이어서 풀어 쓴 문단' 이 오고 그 뒤에
+    '**왜 필요한가**:' 가 오면, 그 문단은 쉬운 정의의 풀이다(지시문이 그렇게 쓰게
+    한다). 제목·코드·그림·🎬·다른 상자·이름 줄이 먼저 나오면 낀 글이 아니다.
+    """
+    k, seen = j, False
+    while k < len(lines):
+        ln = lines[k]
+        if _FIELD_RE.match(ln):
+            return k if seen else j
+        if (_HEAD_RE.match(ln) or _FENCE_RE.match(ln) or _IMG_LINE_RE.match(ln)
+                or "🎬" in ln or ln.lstrip().startswith(">") or _is_label(ln)
+                or ln.strip() in ("---", "***")):
+            return j
+        seen = seen or bool(ln.strip())
+        k += 1
+    return j
 
 
 def _is_label(line: str):
@@ -149,6 +184,16 @@ def fields_to_callouts(md: str) -> str:
             # 칸 아래 들여 쓴 목록(1. 2. …)은 들여쓰기를 걷어 함께 담는다
             body.append(nxt[base:] if nxt[:base].strip() == "" else nxt.strip())
             j += 1
+        if m is not lone and body:
+            k = _sandwich_end(lines, j)
+            if k > j:
+                mid = [b.rstrip() for b in lines[j:k]]
+                while mid and not mid[0].strip():
+                    mid.pop(0)
+                body += [""] + mid
+                while body and not body[-1].strip():
+                    body.pop()
+                j = k
         # 상자 안에서 4칸 들여 쓴 줄은 코드 블록으로 보이므로 공통 들여쓰기를 걷는다
         tail = body[1:] if rest else body
         pad = min((len(b) - len(b.lstrip()) for b in tail if b.strip()), default=0)

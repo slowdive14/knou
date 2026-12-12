@@ -85,3 +85,6 @@ deck_13_match.json
 montage.py
 offline_dedup.py
 draw_pipeline.py
+
+# 노트 서식 바꾸기 전 원본 백업 (tidy_notes.py — 개인 강의 노트)
+backups/

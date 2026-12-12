@@ -68,6 +68,27 @@ def test_fix_tables_leaves_callout_tables():
     assert fix_tables(md) == md
 
 
+def test_fix_tables_pads_tables_inside_callouts():
+    md = "> [!info] 쉬운 정의\n> 표로 보면:\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n> 끝"
+    assert fix_tables(md) == ("> [!info] 쉬운 정의\n> 표로 보면:\n>\n> | a | b |\n"
+                              "> |---|---|\n> | 1 | 2 |\n>\n> 끝")
+
+
+def test_paragraph_between_fields_goes_into_the_upper_box():
+    md = ("**쉬운 정의**: 한 문장.\n\n이어서 풀어 쓴 문단.\n\n"
+          "**왜 필요한가 / 어디에 쓰나**: 동기.\n\n그 밖의 글.\n\n### 다음")
+    out = fields_to_callouts(md)
+    assert "> [!info] 쉬운 정의\n> 한 문장.\n>\n> 이어서 풀어 쓴 문단.\n\n> [!question]" in out
+    # 마지막 칸 뒤의 글은 다음 칸이 없으니 상자 밖에 둔다
+    assert "> 동기.\n\n그 밖의 글." in out
+
+
+def test_paragraph_before_image_or_marker_stays_outside():
+    md = "**쉬운 정의**: 한 문장.\n\n🎬 [00:01:00]\n**왜 필요한가**: 동기."
+    out = fields_to_callouts(md)
+    assert "> 한 문장.\n\n🎬 [00:01:00]" in out
+
+
 def test_link_pages_variants():
     out = link_pages("🎬 [00:05:00] (교재 p.5)\n교재 p.15 그림 (교재 p.34-35) (교재 p. 7 좌측)",
                      "자료구조_3강.pdf")
