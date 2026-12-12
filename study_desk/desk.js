@@ -26,6 +26,12 @@ function el(tag, attrs, ...kids) {
   }
   return n;
 }
+/* 빈 칸(null·undefined·false)은 건너뛰고 붙인다 — Node.append(null) 은
+   'null' 이라는 글자를 붙인다(실습 카드에 'nullnullnullnull' 이 떴다) */
+function put(parent, ...kids) {
+  for (const k of kids.flat()) if (k != null && k !== false) parent.append(k);
+  return parent;
+}
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -294,7 +300,7 @@ function cardView(c, { practice = false, open = false, marks = !practice } = {})
     practice ? el("span", { class: "chip gray" }, "실습") : null, c.name));
   const body = el("div", { class: "card-body" });
   const field = (label, text, cls) => text ? el("div", { class: "field " + (cls || "") }, el("b", {}, label), el("div", { html: md(text) })) : null;
-  body.append(
+  put(body,
     field(practice ? "설명" : "쉬운 정의", c.define),
     field("왜 필요한가", c.why),
     field("비유·예시", c.analogy),
