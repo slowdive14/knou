@@ -439,3 +439,27 @@ def test_exam_notes_are_attached_without_touching_the_answer(tmp_path):
     sd.add_exam_note(other, notes["2016-2-36"], {"L07-12"})
     assert other["concept_id"] == "L07-01"                  # 없는 카드면 원래 연결 유지
     assert other["notes"] == ["x", "", "", ""]
+
+
+def test_formative_ox_and_picture_options_on_the_desk(tmp_path, monkeypatch):
+    """O/X 는 O·X 보기로, 그림을 못 받은 그림 보기 문항은 빼되 번호는 그대로."""
+    import quiz_page as qp
+    from quizbank import bank_path, make_bank, save_bank
+
+    class _Cfg:
+        summary_dir = str(tmp_path)
+    (tmp_path / "자료구조 7강 - 트리.md").write_text(
+        "# 자료구조 7강 - 트리\n\n## 트리\n\n### 트리\n**쉬운 정의**: 나무 모양.\n", encoding="utf-8")
+    monkeypatch.setattr(qp, "default_quiz_paths", lambda c: (tmp_path / "퀴즈", tmp_path / "q.html"))
+    blank = lambda n: [{"no": i, "text": ""} for i in range(1, n + 1)]          # noqa: E731
+    save_bank(bank_path(_Cfg, "자료구조", 7), make_bank("자료구조", 7, "트리", [
+        {"qid": "1", "source": "형성평가", "question": "Q1 맞나?", "options": blank(2), "answer_text": "O"},
+        {"qid": "2", "source": "형성평가", "question": "Q2 완전 이진 트리는?", "options": blank(4)},
+        {"qid": "3", "source": "형성평가", "question": "Q3 그림 보기", "answer_no": 3,
+         "options": [{"no": i, "text": "", "image": f"p{i}.png"} for i in range(1, 5)]}]))
+    data = sd.collect(_Cfg, "자료구조")
+    qs = {q["id"]: q for q in data["questions"] if q["src"] == "형성평가"}
+    assert qs["F07-01"]["options"] == ["O", "X"] and qs["F07-01"]["answer"] == 1
+    assert "F07-02" not in qs and data["left_out"] == ["7강 완전 이진 트리는?"]
+    assert qs["F07-03"]["opt_imgs"] == ["p1.png", "p2.png", "p3.png", "p4.png"]
+    assert "opt_imgs" not in qs["F07-01"]

@@ -29,6 +29,7 @@ IO:
   - intro_dir/image_path(quiz_dir) : 지문 그림을 두는 자리
   - save_image(quiz_dir, 이름, 바이트)
   - download_intros(frame, 문항들, …) : 화면에서 지문을 읽어 담는다
+  - download_option_images(requester, 문항들, …) : 그림 보기를 내려받아 담는다
   - store_intros(quiz_dir, bank, 표) : 은행 JSON 에 써넣기
 """
 from __future__ import annotations
@@ -267,6 +268,36 @@ def fetch_image(requester, src) -> bytes:
         return resp.body()
     except Exception:  # noqa: BLE001
         return b""
+
+
+def option_image_name(course, seq, qid, no) -> str:
+    """보기 그림 파일명 — 지문 그림 이름 뒤에 _보기N."""
+    return image_name(course, seq, qid)[:-4] + f"_보기{int(no or 0)}.png"
+
+
+def download_option_images(requester, questions, quiz_dir, course, seq,
+                           on_event=None) -> int:
+    """보기 그림(src)을 내려받아 보기의 image 로 바꾼다 → 받은 그림 수.
+
+    questions 는 제자리에서 고쳐진다. 받지 못한 그림은 주소만 지운다 — 은행에
+    로그인 주소를 남기지 않고, 보기가 비어 있으니 다음에 다시 읽게 된다.
+    """
+    n = 0
+    for q in questions or []:
+        for o in q.get("options") or []:
+            src = str(o.pop("src", "") or "").strip()
+            if not src or str(o.get("text") or "").strip():
+                continue
+            data = fetch_image(requester, src) if requester is not None else b""
+            if not data:
+                continue
+            name = option_image_name(course, seq, q.get("qid"), o.get("no"))
+            if save_image(quiz_dir, name, data):
+                o["image"] = name
+                n += 1
+    if n and on_event:
+        on_event(f"보기 그림 {n}개 담음")
+    return n
 
 
 def download_intros(frame, questions, quiz_dir, course, seq,

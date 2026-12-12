@@ -92,9 +92,13 @@ def from_bank(q: dict, lec: int, src: str, cards: list, n: int) -> dict:
                      if exam or str(q.get("trust") or "") == "image" else "",
         "options": opts, "answer": int(q.get("answer_no") or 0),
         "why": str(q.get("explanation") or ""), "notes": [],
+        # 보기가 그림인 문항 — 보기마다 그림 파일(없으면 빈 칸)
+        "opt_imgs": [str(o.get("image") or "") for o in q.get("options") or []][:4],
         "verified": "AI 풀이 답(공식 정답 아님)" if ai else
                     ("학교 정답표" if exam else "학교 정답"),
     }
+    if not any(out["opt_imgs"]):
+        del out["opt_imgs"]
     return out
 
 
@@ -360,9 +364,11 @@ def add_exam_note(item: dict, note, card_ids: set) -> None:
 def collect(cfg, course: str) -> dict:
     """과목의 데스크 데이터(dict)."""
     from quiz_page import default_quiz_paths
-    from quizbank import bank_path, load_bank
+    from quizbank import (bank_path, correct_nos, load_bank, normalize_question,
+                          options_missing)
 
     notes = sn.load_course_notes(Path(cfg.summary_dir), course)
+    left_out: list = []
     gen_dir = desk_dir(cfg, course) / "생성"
     lectures, questions = [], []
     for note in notes:
@@ -381,7 +387,14 @@ def collect(cfg, course: str) -> dict:
         for q in bank.get("questions") or []:
             if q.get("source") != "형성평가" or len(q.get("options") or []) < 2:
                 continue
+            q = normalize_question(q)            # O/X 문항의 빈 보기를 O·X 로
+            # 번호(F07-03)는 뺀 문항까지 세어 매긴다 — 풀이 기록이 번호로 이어져 있어
+            # 한 문항을 빼면 뒤 문항 기록이 엉뚱한 문항에 붙는다
             n += 1
+            if options_missing(q) or (q.get("answer_no") is None and not correct_nos(q)):
+                # 보기가 그림인데 그림을 못 받아 왔거나 정답을 모르는 문항 — 풀 수 없다
+                left_out.append(f"{lec}강 {clean_stem(q.get('question'))[:30]}")
+                continue
             questions.append(from_bank(q, lec, "형성평가", cards, n))
         for q in gen.get("questions") or []:
             q = dict(q)
@@ -412,7 +425,7 @@ def collect(cfg, course: str) -> dict:
             add_exam_note(item, explained.get(str(q.get("qid"))), card_ids)
             questions.append(item)
     return {"course": course, "built": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "lectures": lectures, "questions": questions}
+            "lectures": lectures, "questions": questions, "left_out": left_out}
 
 
 def _copy(src: Path, dest: Path) -> bool:
@@ -452,6 +465,13 @@ def build(course: str, on_event=None) -> Path:
             if name and not _copy(quiz_img / name, out / "img" / name):
                 q[key] = ""
                 missing += 1
+        for i, name in enumerate(q.get("opt_imgs") or []):
+            if name and not _copy(quiz_img / name, out / "img" / name):
+                q["opt_imgs"][i] = ""
+                missing += 1
+    for item in data.get("left_out") or []:
+        log(f"   풀 수 없어 뺀 형성평가: {item} — 보기가 그림이면 '형성평가 모으기'를 "
+            "다시 돌리면 그림을 받아 옵니다")
     run_all(data, out, on_event=log)
     import study_explain as se
     n_exp = se.attach(data, out)

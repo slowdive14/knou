@@ -12,6 +12,8 @@ IO(수동 검증 게이트):
 ⚠️ **지문**(문항 위의 코드·그림)은 여기서 읽지 않는다 — form 안 `.exam-print`
    에 따로 들어 있고 그림이면 내려받아야 해서 quiz_intro.download_intros 가
    맡는다. 스캔 직후 그 함수를 불러야 '위 문장의 출력은?' 문항이 풀린다.
+⚠️ 보기가 그림이면 보기 글은 비고 그림 주소(src)만 담긴다 — 그림은
+   quiz_intro.download_option_images 가 내려받아 보기의 image 로 바꾼다.
 ⚠️ 정답(exqsCansCn)·해설(exqsExplCn)은 답을 제출한 뒤에야 DOM 에 노출된다.
 ⚠️ 문항 본문(stem) 셀렉터는 강의 템플릿에 따라 다를 수 있어 라이브 1회 확인 필요.
 """
@@ -94,7 +96,11 @@ _QUIZ_SCAN_JS = r"""
         const lab = r.closest('label') || r.parentElement;
         const msg = lab ? lab.querySelector('.exam-answer-message') : null;
         const text = norm(msg ? msg.textContent : (lab ? lab.textContent : ''));
-        options.push({ no: parseInt(r.value, 10), text: text });
+        // 보기가 그림이면 글이 비어 있다 — 그림 주소를 함께 읽어 내려받게 한다
+        // (자료구조 7강 '다음 중 완전 이진 트리는?' 은 보기 넷이 모두 그림이었다)
+        const img = (msg && msg.querySelector('img')) || (lab && lab.querySelector('img'));
+        const src = img ? new URL(img.getAttribute('src') || '', location.href).href : '';
+        options.push({ no: parseInt(r.value, 10), text: text, src: src });
       });
       // 문항 본문(템플릿마다 다를 수 있어 후보 셀렉터 순차 시도)
       let stem = '';

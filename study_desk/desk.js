@@ -227,31 +227,38 @@ function go(view, opts = {}) {
   saveUI();
   render();
 }
-/* 세트 화면은 떠날 때 통째로 보관했다가 돌아오면 그대로 붙인다 — 세트에서 '개념:'
-   으로 갔다가 세트 탭을 다시 누르면 새로 그려져 맨 위 문제로 돌아갔다(사용자 불편).
-   보던 자리(스크롤)와 입력하던 답이 그대로 남는다. 다른 세트가 되면 버린다. */
-let setKept = null;          // { node, set, scrolls }
+/* 세트·연습 화면은 떠날 때 통째로 보관했다가 돌아오면 그대로 붙인다 — '개념:' 으로
+   갔다가 탭을 다시 누르면 새로 그려져 맨 위(세트는 첫 문제)로 돌아갔다(사용자 불편).
+   보던 자리(스크롤)·입력하던 답·펼친 해설이 그대로 남는다. 그 사이 상황이 바뀌었으면
+   (다른 세트, 다른 문항·목록, 새로 푼 기록) 버리고 새로 그린다. */
+const kept = {};             // view → { nodes, scrolls, state }
 let shownView = null;
+let practiceGen = 0;         // startPractice 마다 늘린다 — 같은 자리라도 새로 시작한 것
+function keepState(view) {
+  if (view === "set") return currentSet ? [currentSet] : null;
+  if (view === "practice") return [practiceList, ui.pIndex, JSON.stringify(ui.pf), practiceGen, attempts().length];
+  return null;
+}
+const sameState = (a, b) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 function render() {
   for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.view === ui.view));
   const app = $("#app");
   const leaving = shownView !== ui.view;
-  if (leaving && shownView === "set" && currentSet && app.firstElementChild) {
-    const node = app.firstElementChild;
-    setKept = { node, set: currentSet, scrolls: [...node.querySelectorAll(".scroll")].map(n => n.scrollTop) };
+  if (leaving && shownView && app.firstChild) {
+    const state = keepState(shownView);
+    if (state) kept[shownView] = { nodes: [...app.childNodes], state,
+      scrolls: [...app.querySelectorAll(".scroll")].map(n => n.scrollTop) };
   }
   app.replaceChildren();
   shownView = ui.view;
-  if (ui.view === "set") {
-    const kept = setKept;
-    setKept = null;
-    if (leaving && kept && kept.set === currentSet) {
-      app.append(kept.node);
-      // 문서에서 떼었다 붙이면 스크롤이 0 이 되므로 기억해 둔 자리로 되돌린다
-      const panes = kept.node.querySelectorAll(".scroll");
-      kept.scrolls.forEach((top, i) => { if (panes[i]) panes[i].scrollTop = top; });
-      return;
-    }
+  const k = kept[ui.view];
+  delete kept[ui.view];
+  if (leaving && k && sameState(k.state, keepState(ui.view))) {
+    app.append(...k.nodes);
+    // 문서에서 떼었다 붙이면 스크롤이 0 이 되므로 기억해 둔 자리로 되돌린다
+    const panes = app.querySelectorAll(".scroll");
+    k.scrolls.forEach((top, i) => { if (panes[i]) panes[i].scrollTop = top; });
+    return;
   }
   ({ concept: viewConcept, practice: viewPractice, set: viewSet, review: viewReview, stats: viewStats })[ui.view](app);
 }
@@ -393,6 +400,7 @@ function refreshCard(c) {
 /* ───────── 연습 ───────── */
 function startPractice({ lec, ids } = {}) {
   practiceShown = {};
+  practiceGen++;
   if (ids) { practiceList = ids.slice(); ui.pIndex = 0; }
   else { practiceList = null; ui.pf = { lec: lec != null ? String(lec) : "all", src: "all", kind: "all", state: "all" }; ui.pIndex = 0; }
   go("practice");
@@ -474,6 +482,11 @@ function sheetImg(q) {
   return el("img", { class: "q-img sheet", src: "img/" + q.sheet_img, alt: "원본 시험지 " + qTitle(q),
     title: "누르면 크게 · 다시 누르면 원래대로", onclick: e => e.currentTarget.classList.toggle("big") });
 }
+/* 보기가 그림인 형성평가(자료구조 7강 '완전 이진 트리는?') — 보기마다 그림 */
+function optImg(q, i) {
+  const name = (q.opt_imgs || [])[i];
+  return name ? el("img", { class: "opt-img", src: "img/" + name, alt: `${i + 1}번 보기 그림` }) : null;
+}
 function questionBody(q) {
   const box = el("div", {});
   if (q.sheet_img) {
@@ -499,7 +512,8 @@ function drawQuestion(left, right, q) {
     const cls = ["opt"];
     if (shown) { cls.push("locked"); if (n === q.answer) cls.push("correct"); else if (n === shown.chosen) cls.push("wrong"); }
     opts.append(el("button", { class: cls.join(" "), onclick: () => choose(q, n), "aria-label": `${n}번` },
-      el("span", { class: "no" }, CIRCLED[i]), nums ? null : el("span", { class: "tx", html: inline(esc(text)) })));
+      el("span", { class: "no" }, CIRCLED[i]), nums ? null : el("span", { class: "tx", html: inline(esc(text)) }),
+      nums ? null : optImg(q, i)));
   });
   left.append(opts, el("label", { class: "unsure", for: "unsure" }, unsureBox, "헷갈려요(?) — 답을 고르기 전에 표시"));
   if (shown) left.append(el("div", { class: "row", style: "margin-top:12px" },
@@ -570,7 +584,10 @@ function parseAnswers(text, n) {
   if (out.length !== n) return { error: `${n}문항인데 ${out.length}개가 입력됐어요. 다시 입력해 주세요`, partial: out };
   return { answers: out };
 }
-function canShuffle(q) { return !q.options.some(t => /[①-④]|모두|위의/.test(t)) && !q.sheet_img; }
+function canShuffle(q) {
+  // O/X 는 O 가 먼저 오게 둔다
+  return !q.options.some(t => /[①-④]|모두|위의/.test(t)) && !q.sheet_img && q.options.join() !== "O,X";
+}
 function buildSet({ lecs, count, srcs, freshFirst }) {
   const pool = QS.filter(q => lecs.includes(q.lec) && srcs.includes(q.src) && q.answer >= 1);
   const fresh = q => !lastAttempt(q.id);
@@ -633,7 +650,12 @@ function viewSet(app) {
         q.intro ? el("div", { class: "field", html: md(q.intro) }) : null,
         q.intro_img ? el("img", { class: "q-img", src: "img/" + q.intro_img, alt: "지문 그림" }) : null,
         q.code ? el("pre", {}, el("code", {}, q.code)) : null,
-        el("ol", {}, it.perm.map((oi, k) => el("li", { html: `${CIRCLED[k]} ` + inline(esc(q.options[oi])) })))));
+        el("ol", {}, it.perm.map((oi, k) => {
+          const li = el("li", { html: `${CIRCLED[k]} ` + inline(esc(q.options[oi])) });
+          const img = optImg(q, oi);
+          if (img) li.append(img);
+          return li;
+        }))));
     });
     page.append(sheet);
     page.append(part.result ? setResult(part, start) : answerBox(part, start));
@@ -849,7 +871,7 @@ document.addEventListener("keydown", e => {
   } else if (e.key === "ArrowRight" || e.key === "Enter") { step(1); }
   else if (e.key === "ArrowLeft") { step(-1); }
 });
-for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => { if (b.dataset.view === "practice") practiceList = null; go(b.dataset.view); });
+for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => { if (b.dataset.view === "practice" && !kept.practice) practiceList = null; go(b.dataset.view); });
 (async function start() {
   $("#course-name").textContent = D.course ? D.course + " · 학습 데스크" : "학습 데스크";
   document.title = (D.course || "학습") + " 데스크";

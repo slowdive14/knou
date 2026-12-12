@@ -30,7 +30,7 @@ try:
 except Exception:  # noqa: BLE001 - 콘솔이 없어도 돈다
     pass
 
-from quizbank import correct_nos
+from quizbank import correct_nos, options_missing
 
 SOURCE = "형성평가"
 SOLVE_CHUNK = 12        # 한 번에 풀게 할 문항 수
@@ -43,10 +43,15 @@ def _log(m):
 
 
 def unanswered(questions) -> list:
-    """정답을 모르는 객관식 문항들(보기가 있어야 풀 수 있다)."""
+    """정답을 모르는 객관식 문항들(보기가 있어야 풀 수 있다).
+
+    보기가 그림인 문항은 뺀다 — AI 는 글만 받으니 그림 없이 고르면 짐작이다
+    (자료구조 7강 '완전 이진 트리는?' 에 그렇게 ① 이 적혀 있었다).
+    """
     return [q for q in questions or []
             if not correct_nos(q) and not str(q.get("answer_text") or "").strip()
-            and (q.get("options") or [])]
+            and (q.get("options") or []) and not options_missing(q)
+            and not any(o.get("image") for o in q.get("options") or [])]
 
 
 def apply_ai_answers(questions, picked: dict) -> int:
@@ -103,10 +108,15 @@ def lecture_tag(course: str, seq) -> str:
 
 
 def has_formative(cfg, course: str, seq) -> bool:
-    """그 강의의 형성평가가 이미 퀴즈에 담겨 있는가."""
+    """그 강의의 형성평가가 이미 **제대로** 퀴즈에 담겨 있는가.
+
+    보기가 그림인데 그림을 못 받아 온 문항(보기가 모두 빈 칸)이 있으면 담기지
+    않은 것으로 본다 — 다시 읽어 그림을 받아 오게.
+    """
     from quizbank import bank_path, load_bank
-    qs = load_bank(bank_path(cfg, course, seq)).get("questions") or []
-    return any(str(q.get("source") or "") == SOURCE for q in qs)
+    qs = [q for q in load_bank(bank_path(cfg, course, seq)).get("questions") or []
+          if str(q.get("source") or "") == SOURCE]
+    return bool(qs) and not any(options_missing(q) for q in qs)
 
 
 def load_none(quiz_dir) -> dict:
@@ -181,6 +191,8 @@ def harvest_lectures(page, cfg, pairs, on_event=None, everything=False,
         none.pop(lecture_tag(course, lec.seq), None)
         qi.download_intros(page, qs, quiz_dir, course, lec.seq,
                            requester=page.request, html=html)
+        qi.download_option_images(page.request, qs, quiz_dir, course, lec.seq,
+                                  on_event=log)
         persist_questions(cfg, course, lec.seq, lec.name, qs)
         res["added"] += len(qs)
         res["lectures"].append((course, lec.seq, len(qs)))
