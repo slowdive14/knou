@@ -33,6 +33,7 @@ LOG_FILE = "풀이기록.jsonl"
 RUN_CACHE = "실행캐시.json"   # 코드를 돌린 결과(같은 코드는 다시 돌리지 않는다)
 RUN_WORKERS = 4               # 강 여러 개를 함께 돌린다(한 강 안은 차례대로)
 RUN_TIMEOUT = 60
+RUN_VERSION = "2"     # 실행 방식이 바뀌면 올린다 — 캐시를 새로 만든다(2: 한글 출력 UTF-8)
 CAPTURE_DIR = "_captures"
 MAX_POST = 64 * 1024
 
@@ -145,14 +146,34 @@ def _key(*parts) -> str:
     return hashlib.sha1("\x00".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
-def _run_cached(cache: dict, img_dir: Path, code: str, prefix: str = "") -> dict:
+DATA_DIR = "data"     # 강의 데이터 파일(강의 저장소에서 받은 것) — 하위 폴더 포함
+
+
+def data_files(out: Path) -> list:
+    """데스크 폴더의 data/ 아래 파일들(이름이 같으면 하나만)."""
+    seen, files = set(), []
+    root = out / DATA_DIR
+    if not root.exists():
+        return files
+    for f in sorted(root.rglob("*")):
+        if f.is_file() and f.name not in seen and f.name != "desktop.ini":
+            seen.add(f.name)
+            files.append(f)
+    return files
+
+
+def _run_cached(cache: dict, img_dir: Path, code: str, prefix: str = "",
+                data=(), allow_open: bool = False) -> dict:
     import study_runner as sr
 
-    key = _key(prefix, code)
+    # 데이터 파일이 바뀌면 다시 돌린다(이름·크기를 열쇠에 넣는다)
+    sig = "|".join(f"{Path(f).name}:{Path(f).stat().st_size}" for f in data)
+    key = _key(RUN_VERSION, prefix, code, sig, "open" if allow_open else "")
     if key in cache:
         return cache[key]
     figs = sr.uses_plot(prefix + code)
-    r = sr.run_code(code, timeout=RUN_TIMEOUT, prefix=prefix, figs=figs)
+    r = sr.run_code(code, timeout=RUN_TIMEOUT, prefix=prefix, figs=figs,
+                    data_files=data, allow_open=allow_open)
     names = []
     for i, png in enumerate(r.get("figs") or [], start=1):
         name = f"run/{key}-{i}.png"
@@ -165,7 +186,39 @@ def _run_cached(cache: dict, img_dir: Path, code: str, prefix: str = "") -> dict
     return got
 
 
-def run_lecture(lec: dict, cache: dict, img_dir: Path) -> int:
+SECOND_TRIES = 3      # 두 번째 바퀴에서 앞에 붙여 볼 실습 수
+
+
+def names_set(code: str) -> set:
+    """코드가 만드는(대입하는) 이름들."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return set()
+    out = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            out.add(node.id)
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            out.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            out |= {(a.asname or a.name).split(".")[0] for a in node.names}
+    return out
+
+
+def names_used(code: str) -> set:
+    """코드가 읽는 이름들."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return set()
+    return {n.id for n in ast.walk(tree)
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
+def run_lecture(lec: dict, cache: dict, img_dir: Path, data=()) -> int:
     """강 하나의 코드를 노트북처럼 차례로 돌린다 → 돌아간 블록 수.
 
     혼자 돌려 보고, 안 되면 앞에서 돌아간 코드를 먼저 돌린 뒤 다시 돌린다.
@@ -181,17 +234,38 @@ def run_lecture(lec: dict, cache: dict, img_dir: Path) -> int:
             for src in it.get("code") or []:
                 src = src["src"] if isinstance(src, dict) else src
                 code = sr.exec_source(src)
-                r = _run_cached(cache, img_dir, code)
+                r = _run_cached(cache, img_dir, code, data=data, allow_open=True)
                 if not r["ok"] and done:
                     # 앞 칸이 만든 것을 쓰는 조각 — 앞에서 돌아간 코드를 먼저 돌린다
-                    r2 = _run_cached(cache, img_dir, code, "\n".join(done))
+                    r2 = _run_cached(cache, img_dir, code, "\n".join(done),
+                                     data=data, allow_open=True)
                     if r2["ok"] or r["why"].startswith("앞 실습"):
                         r = r2
                 if r["ok"]:
                     done.append(code)
                     n += 1
-                blocks.append(dict(r, src=src))
+                blocks.append(dict(r, src=src, _code=code))
             it["code"] = blocks
+    # 두 번째 바퀴: 개념 카드의 예시 코드(df['점수'] …)는 그 df 를 만드는 실습보다
+    # 노트 앞쪽에 있다. 이 조각이 쓰는 변수를 만드는 실습(가까운 것부터)을 골라
+    # 앞에 붙여 본다. 전부 이어 붙이면 뒤쪽 실습이 df 를 다른 표로 덮어쓴다.
+    flat = [b for g in lec["groups"] for it in g["items"] for b in it["code"]]
+    good = [(i, b["_code"]) for i, b in enumerate(flat) if b["ok"]]
+    for i, b in enumerate(flat):
+        code = b["_code"]
+        if b["ok"] or not b["why"].startswith("앞 실습") or not good:
+            continue
+        need = names_used(code) - names_set(code)
+        cands = sorted((abs(j - i), c) for j, c in good
+                       if j != i and need & names_set(c))
+        for _dist, pre in cands[:SECOND_TRIES]:
+            r = _run_cached(cache, img_dir, code, pre, data=data, allow_open=True)
+            if r["ok"]:
+                b.update(r)
+                n += 1
+                break
+    for b in flat:
+        b.pop("_code", None)
     return n
 
 
@@ -214,8 +288,9 @@ def run_all(data: dict, out: Path, on_event=None) -> None:
     img_dir = out / "img"
     if before == 0:
         log("   코드를 처음 돌려 봅니다 — 몇 분 걸립니다(다음부터는 바로 됩니다)")
+    files = data_files(out)
     with ThreadPoolExecutor(max_workers=RUN_WORKERS) as ex:
-        counts = list(ex.map(lambda lec: run_lecture(lec, cache, img_dir),
+        counts = list(ex.map(lambda lec: run_lecture(lec, cache, img_dir, files),
                              data["lectures"]))
     for q in data["questions"]:
         code = sr.exec_source(q.get("code") or "")
@@ -327,6 +402,10 @@ def build(course: str, on_event=None) -> Path:
                 q[key] = ""
                 missing += 1
     run_all(data, out, on_event=log)
+    import study_explain as se
+    n_exp = se.attach(data, out)
+    if n_exp:
+        log(f"   한 줄씩 풀이가 있는 코드 {n_exp}개")
     (out / "data.js").write_text(
         "window.DESK = " + json.dumps(data, ensure_ascii=False) + ";\n",
         encoding="utf-8")
@@ -584,7 +663,7 @@ def main(argv=None) -> int:
         pass
     ap = argparse.ArgumentParser(description="학습 데스크 만들기·열기")
     ap.add_argument("action", nargs="?", default="open",
-                    choices=("gen", "build", "open", "serve"),
+                    choices=("gen", "explain", "build", "open", "serve"),
                     help="기본 open: 만들고 브라우저로 연다")
     ap.add_argument("--course", required=True)
     ap.add_argument("--gen", action="store_true",
@@ -597,6 +676,11 @@ def main(argv=None) -> int:
     if a.action == "gen" or a.gen:
         import study_gen as sg
         sg.generate_course(a.course, a.lec, force=a.force)
+    if a.action in ("gen", "explain") or a.gen:
+        # 코드 풀이는 실행 결과를 보고 쓰므로, 한 번 만든 뒤 풀이를 붙여 다시 만든다
+        import study_explain as se
+        build(a.course)
+        se.explain_course(a.course, a.lec)
     if a.action == "serve":
         serve(a.course, a.port, open_browser=False)
         return 0

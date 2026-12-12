@@ -228,7 +228,14 @@ details.card[open] > summary::before { content: "－"; }
 .note-link::before { content: "↗"; margin-right: 6px; }
 .note-link:hover { border-color: var(--accent); }
 .run-fig { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; background: #fff; }
-.run-why { font-size: .85rem; margin: 2px 0 8px; }
+.run-btns { margin: -2px 0 6px; }
+.explain { margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.explain table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.explain th, .explain td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.explain th { width: 46%; font-weight: 400; background: var(--code-bg); }
+.explain th code { border: 0; background: none; padding: 0; white-space: pre-wrap; word-break: break-all; }
+.explain-result { margin: 0; padding: 8px 10px; background: var(--soft); font-size: .9rem; }
+.explain-result b { color: var(--accent); }
 .checklist { margin: 0; padding-left: 22px; }
 .checklist li { margin: 4px 0; }
 

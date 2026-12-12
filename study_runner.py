@@ -39,8 +39,14 @@ class UnsafeCode(ValueError):
     """허용하지 않은 import·호출이 있는 코드."""
 
 
-def check_safe(code: str) -> None:
-    """허용 목록 밖의 import, 금지한 내장 호출, 밑줄 두 개 속성이 있으면 UnsafeCode."""
+def check_safe(code: str, allow_open: bool = False) -> None:
+    """허용 목록 밖의 import, 금지한 내장 호출, 밑줄 두 개 속성이 있으면 UnsafeCode.
+
+    allow_open=True 면 open() 을 허용한다 — 노트의 파일 읽기·쓰기 실습용.
+    (임시 폴더에서 돌리므로 상대 경로는 그 안에 머문다. AI 가 만든 문항 코드는
+    허용하지 않는다.)
+    """
+    banned = BANNED_CALLS - {"open"} if allow_open else BANNED_CALLS
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
@@ -54,7 +60,7 @@ def check_safe(code: str) -> None:
             if (node.module or "").split(".")[0] not in ALLOWED_IMPORTS:
                 raise UnsafeCode(f"허용하지 않은 import: {node.module}")
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id in BANNED_CALLS:
+            if node.func.id in banned:
                 raise UnsafeCode(f"허용하지 않은 호출: {node.func.id}()")
         elif isinstance(node, ast.Attribute) and node.attr.startswith("__"):
             raise UnsafeCode(f"허용하지 않은 속성: {node.attr}")
@@ -124,17 +130,18 @@ def uses_plot(code: str) -> bool:
 
 
 def run_code(code: str, timeout: int = TIMEOUT, prefix: str = "",
-             figs: bool = False) -> dict:
+             figs: bool = False, data_files=(), allow_open: bool = False) -> dict:
     """코드를 돌린다 → {"ok", "out", "err", "figs": [PNG bytes]}.
 
     prefix 를 주면 그 코드를 먼저 돌린 뒤(출력은 버린다) code 를 돌린다 —
     노트북에서 앞 칸을 실행해 둔 것과 같다. figs=True 면 그림을 PNG 로 받는다.
+    data_files 는 실행 폴더에 복사해 둘 데이터 파일(코드가 이름만으로 읽는다).
     안전하지 않으면 ok=False, err 에 까닭.
     """
     try:
-        check_safe(code)
+        check_safe(code, allow_open)
         if prefix:
-            check_safe(prefix)
+            check_safe(prefix, allow_open)
     except UnsafeCode as e:
         return {"ok": False, "out": "", "err": str(e), "figs": []}
     py = data_python()
@@ -148,11 +155,15 @@ def run_code(code: str, timeout: int = TIMEOUT, prefix: str = "",
     env = dict(os.environ, MPLBACKEND="Agg", PYTHONIOENCODING="utf-8",
                PYTHONWARNINGS="ignore")
     with tempfile.TemporaryDirectory(prefix="knou_run_") as tmp:
+        for f in data_files:            # 강의 데이터(students.csv 등)를 실행 폴더에
+            shutil.copy2(f, Path(tmp) / Path(f).name)
         src = Path(tmp) / "q.py"
         src.write_text(script, encoding="utf-8")
         try:
-            r = subprocess.run([py, "-I", str(src)], cwd=tmp, env=env,
-                               capture_output=True, timeout=timeout)
+            # -I(격리)는 PYTHONIOENCODING 을 무시한다 — -X utf8 로 출력을 UTF-8 로
+            # 고정한다. 없으면 한글 출력이 cp949 로 나와 깨졌다(2026-12-12).
+            r = subprocess.run([py, "-I", "-X", "utf8", str(src)], cwd=tmp,
+                               env=env, capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return {"ok": False, "out": "", "figs": [],
                     "err": f"{timeout}초 안에 끝나지 않았습니다"}

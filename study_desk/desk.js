@@ -170,22 +170,35 @@ function lectureMeter(lec) {
 function codeBlock(block, { label = "실행 결과 보기" } = {}) {
   const b = typeof block === "string" ? { src: block } : (block || {});
   const wrap = el("div", { class: "runbox" }, el("pre", {}, el("code", {}, b.src || "")));
-  if (b.ok === undefined) return wrap;
-  if (!b.ok) {
-    wrap.append(el("p", { class: "muted run-why" }, "▷ " + (b.why || "여기서는 실행하지 못했습니다")));
-    return wrap;
+  const row = el("div", { class: "row no-print run-btns" });
+  const panes = [];
+  const toggle = (btn, pane, openLabel, closeLabel) => {
+    btn.addEventListener("click", () => {
+      pane.hidden = !pane.hidden;
+      btn.textContent = pane.hidden ? openLabel : closeLabel;
+    });
+  };
+  if (b.ok) {
+    const out = el("div", { class: "run-out", hidden: true });
+    if ((b.out || "").trim()) out.append(el("pre", { class: "out" }, b.out.replace(/\s+$/, "")));
+    for (const f of b.figs || []) out.append(el("img", { class: "run-fig", src: "img/" + f, alt: "실행 결과 그림", loading: "lazy" }));
+    if (!out.childNodes.length) out.append(el("p", { class: "muted" }, "(출력 없음 — 변수만 만드는 코드입니다)"));
+    const btn = el("button", {}, label);
+    toggle(btn, out, label, "결과 접기");
+    row.append(btn);
+    panes.push(out);
   }
-  const out = el("div", { class: "run-out", hidden: true });
-  if ((b.out || "").trim()) out.append(el("pre", { class: "out" }, b.out.replace(/\s+$/, "")));
-  for (const f of b.figs || []) out.append(el("img", { class: "run-fig", src: "img/" + f, alt: "실행 결과 그림", loading: "lazy" }));
-  if (!out.childNodes.length) out.append(el("p", { class: "muted" }, "(출력 없음 — 변수만 만드는 코드입니다)"));
-  const btn = el("button", {
-    class: "no-print", onclick: () => {
-      out.hidden = !out.hidden;
-      btn.textContent = out.hidden ? label : "결과 접기";
-    },
-  }, label);
-  wrap.append(btn, out);
+  if (b.explain && (b.explain.lines || []).length) {
+    const ex = el("div", { class: "explain", hidden: true },
+      el("table", {}, el("tbody", {}, b.explain.lines.map(([code, what]) =>
+        el("tr", {}, el("th", {}, el("code", {}, code)), el("td", { html: inline(esc(what)) }))))),
+      b.explain.result ? el("p", { class: "explain-result", html: "<b>실행하면</b> " + inline(esc(b.explain.result)) }) : null);
+    const btn = el("button", {}, "한 줄씩 풀이");
+    toggle(btn, ex, "한 줄씩 풀이", "풀이 접기");
+    row.append(btn);
+    panes.push(ex);
+  }
+  if (row.childNodes.length) wrap.append(row, ...panes);
   return wrap;
 }
 

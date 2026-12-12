@@ -263,7 +263,7 @@ def test_note_fragments_run_like_a_notebook(tmp_path, monkeypatch):
     """노트 코드는 앞 칸의 df 를 쓰는 조각이다 — 혼자 안 되면 앞 칸을 먼저 돌린다."""
     calls = []
 
-    def fake_run(code, timeout=30, prefix="", figs=False):
+    def fake_run(code, timeout=30, prefix="", figs=False, **kw):
         calls.append((code, prefix))
         if "missing.csv" in code:
             return {"ok": False, "out": "", "err": "FileNotFoundError: missing.csv", "figs": []}
@@ -319,3 +319,45 @@ def test_attempts_are_also_written_as_an_obsidian_note(tmp_path):
     assert "- 고른 답: ① a" in note and "- 정답: ② b" in note
     assert "- 고른 보기는: n1" in note and "- 개념: 12강 merge 메소드" in note
     assert "**모름** (1): 12강 merge 메소드" in note
+
+
+def test_line_explanations_keep_only_real_code_lines(tmp_path):
+    """한 줄씩 풀이 — 원래 코드에 없는 줄(지어낸 줄)과 주석은 버린다."""
+    import study_explain as se
+    src = "## 요약 통계\nprint(df.describe(include=['object']).to_markdown())"
+    got = se.clean_lines(src, [
+        ["print(df.describe(include=['object']).to_markdown())", "문자열 열의 개수·종류 수·최빈값·빈도"],
+        ["df.info()", "지어낸 줄"],
+        ["## 요약 통계", "주석"],
+        ["print(df.describe( include=['object'] ).to_markdown())", "공백만 달라도 같은 줄"],
+        "깨진 줄"])
+    assert [g[0][:12] for g in got] == ["print(df.des", "print(df.des"]
+    data = {"lectures": [{"lec": 12, "groups": [{"items": [{"name": "12-1", "code": [{"src": src, "ok": False}]}]}]}]}
+    (tmp_path / "생성").mkdir()
+    se.cache_path(tmp_path, 12).write_text(json.dumps(
+        {se.block_key(src): {"lines": got, "result": "표가 나온다"}}, ensure_ascii=False), encoding="utf-8")
+    assert se.attach(data, tmp_path) == 1
+    assert data["lectures"][0]["groups"][0]["items"][0]["code"][0]["explain"]["result"] == "표가 나온다"
+
+
+def test_data_files_are_copied_into_the_run_folder(tmp_path):
+    (tmp_path / "data" / "ch3").mkdir(parents=True)
+    (tmp_path / "data" / "ch3" / "students.csv").write_text("a\n1\n", encoding="utf-8")
+    (tmp_path / "data" / "ch7").mkdir()
+    (tmp_path / "data" / "ch7" / "students.csv").write_text("a\n1\n", encoding="utf-8")   # 같은 이름은 하나만
+    files = sd.data_files(tmp_path)
+    assert [f.name for f in files] == ["students.csv"]
+    if sr.data_python():
+        r = sr.run_code("print(pd.read_csv('students.csv').shape)", data_files=files)
+        assert r["ok"] and r["out"].strip() == "(1, 1)"
+    with pytest.raises(sr.UnsafeCode):
+        sr.check_safe("open('x.txt', 'w')")
+    sr.check_safe("open('x.txt', 'w')", allow_open=True)    # 노트의 파일 실습만 허용
+
+
+def test_korean_output_is_not_garbled():
+    """격리 모드(-I)가 PYTHONIOENCODING 을 무시해 한글 출력이 깨졌다."""
+    if not sr.data_python():
+        pytest.skip("pandas 가 있는 파이썬이 없다")
+    r = sr.run_code("print('김철수', 90)")
+    assert r["ok"] and r["out"].strip() == "김철수 90"
