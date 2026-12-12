@@ -66,17 +66,23 @@ def link_concept(text: str, cards: list, min_score: int = 2) -> str:
     return best if best_score >= min_score else ""
 
 
+FIXED_BY = "직접"               # 은행의 answer_by — 사용자가 데스크에서 고친 답
+FIXED_LABEL = "직접 고친 답"
+
+
 def clean_stem(text) -> str:
     """형성평가 발문 앞의 'Q1 1.' 같은 번호를 걷어 낸다."""
     return re.sub(r"^\s*Q\d+\s*(?:\d+\.\s*)?", "", str(text or "")).strip()
 
 
-def from_bank(q: dict, lec: int, src: str, cards: list, n: int) -> dict:
-    """퀴즈 은행 문항 → 데스크 문항."""
+def from_bank(q: dict, lec: int, src: str, cards: list, n: int,
+              bank_file: str = "") -> dict:
+    """퀴즈 은행 문항 → 데스크 문항. bank_file·bank_qid 는 정답을 고칠 때 은행을 찾는 데 쓴다."""
     opts = [str(o.get("text") or "") for o in q.get("options") or []][:4]
     stem = clean_stem(q.get("question"))
     code = str(q.get("code") or "")
-    ai = str(q.get("answer_by") or "") == "AI"
+    by = str(q.get("answer_by") or "")
+    ai = by == "AI"
     exam = src == "기출"
     out = {
         "id": f"E-{q.get('qid')}" if exam else f"F{lec:02d}-{n:02d}",
@@ -95,7 +101,9 @@ def from_bank(q: dict, lec: int, src: str, cards: list, n: int) -> dict:
         # 보기가 그림인 문항 — 보기마다 그림 파일(없으면 빈 칸)
         "opt_imgs": [str(o.get("image") or "") for o in q.get("options") or []][:4],
         "verified": "AI 풀이 답(공식 정답 아님)" if ai else
+                    FIXED_LABEL if by == FIXED_BY else
                     ("학교 정답표" if exam else "학교 정답"),
+        "bank": bank_file, "bank_qid": str(q.get("qid") or ""),
     }
     if not any(out["opt_imgs"]):
         del out["opt_imgs"]
@@ -395,7 +403,8 @@ def collect(cfg, course: str) -> dict:
                 # 보기가 그림인데 그림을 못 받아 왔거나 정답을 모르는 문항 — 풀 수 없다
                 left_out.append(f"{lec}강 {clean_stem(q.get('question'))[:30]}")
                 continue
-            questions.append(from_bank(q, lec, "형성평가", cards, n))
+            questions.append(from_bank(q, lec, "형성평가", cards, n,
+                                       bank_path(cfg, course, lec).name))
         for q in gen.get("questions") or []:
             q = dict(q)
             q["src"] = "AI 문제"
@@ -419,7 +428,7 @@ def collect(cfg, course: str) -> dict:
         for q in bank.get("questions") or []:
             lec = int(q.get("lecture") or 0)
             cards = [c for c in all_cards if c["id"].startswith(f"L{lec:02d}-")]
-            item = from_bank(q, lec, "기출", cards or all_cards, 0)
+            item = from_bank(q, lec, "기출", cards or all_cards, 0, p.name)
             item["exam"] = exam_label(bank)
             item["no"] = sheet_no(q)
             add_exam_note(item, explained.get(str(q.get("qid"))), card_ids)
@@ -541,8 +550,69 @@ def _pct(a: int, b: int) -> str:
     return f"{round(a * 100 / b)}%" if b else "–"
 
 
+def fixable(q: dict) -> bool:
+    """사용자가 정답을 고칠 수 있는 문항인가 — AI 가 정한 답이거나 이미 고친 답."""
+    v = str((q or {}).get("verified") or "")
+    return (q or {}).get("src") == "AI 문제" or v.startswith(("AI 풀이", FIXED_LABEL))
+
+
+def apply_fixes(data: dict, events: list) -> list:
+    """'fix' 기록(직접 고친 정답)대로 풀이 기록을 다시 채점한 새 목록(원본은 그대로)."""
+    qs = {q["id"]: q for q in data.get("questions") or []}
+    fixes = {}
+    for e in events:
+        q = qs.get(e.get("qid"))
+        if e.get("t") != "fix" or not q or not fixable(q):
+            continue
+        try:
+            ans = int(e.get("answer") or 0)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= ans <= len(q.get("options") or []):
+            fixes[e["qid"]] = ans
+    if not fixes:
+        return events
+    out = []
+    for e in events:
+        if e.get("t") == "attempt" and e.get("qid") in fixes:
+            ans = fixes[e["qid"]]
+            e = dict(e, answer=ans, correct=int(e.get("chosen") or 0) == ans)
+        out.append(e)
+    return out
+
+
+def fix_bank(quiz_dir, bank_file: str, qid: str, answer: int) -> bool:
+    """퀴즈 은행 파일의 그 문항 정답을 고친다(answer_by='직접'). 못 하면 False.
+
+    은행 이름은 데스크 데이터에 적힌 것만 쓰고, 경로가 섞인 이름은 받지 않는다.
+    """
+    name = str(bank_file or "")
+    if not quiz_dir or not name or Path(name).name != name or not name.endswith(".json"):
+        return False
+    path = Path(quiz_dir) / name
+    try:
+        bank = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    for q in bank.get("questions") or [] if isinstance(bank, dict) else []:
+        if str(q.get("qid")) != str(qid):
+            continue
+        if q.get("answer_by") not in ("AI", FIXED_BY) or \
+                not 1 <= int(answer) <= len(q.get("options") or []):
+            return False             # 학교 정답은 고치지 않는다
+        q["answer_no"] = int(answer)
+        q["answer_by"] = FIXED_BY
+        q.pop("answer_nos", None)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(bank, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+        return True
+    return False
+
+
 def log_note(data: dict, events: list) -> str:
     """풀이 기록 → 옵시디언 노트(마크다운)."""
+    events = apply_fixes(data, events)
     qs = {q["id"]: q for q in data.get("questions") or []}
     cards = {c["id"]: dict(c, lec=lec["lec"]) for lec in data.get("lectures") or []
              for g in lec["groups"] for c in g["items"]}
@@ -640,10 +710,24 @@ def write_log_note(root: Path) -> None:
         pass
 
 
-def make_handler(root: Path):
+def make_handler(root: Path, quiz_dir=None):
     from http.server import SimpleHTTPRequestHandler
 
     log_path = root / LOG_FILE
+
+    def apply_bank_fixes(events: list) -> None:
+        """정답을 고친 기록이면 퀴즈 은행 파일도 고친다(데스크 데이터에 적힌 은행만)."""
+        fixes = [e for e in events if isinstance(e, dict) and e.get("t") == "fix"]
+        if not fixes or not quiz_dir:
+            return
+        qs = {q["id"]: q for q in load_desk_data(root).get("questions") or []}
+        for e in fixes:
+            q = qs.get(e.get("qid"))
+            if q and fixable(q) and q.get("bank"):
+                try:
+                    fix_bank(quiz_dir, q["bank"], q.get("bank_qid"), int(e.get("answer") or 0))
+                except (TypeError, ValueError, OSError):
+                    pass
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
@@ -682,6 +766,7 @@ def make_handler(root: Path):
             events = got if isinstance(got, list) else [got]
             saved = append_events(log_path, events)
             if saved:
+                apply_bank_fixes(events)
                 write_log_note(root)
             return self._json(200, {"saved": saved})
 
@@ -703,9 +788,11 @@ def serve(course: str, port: int = 0, open_browser: bool = True) -> None:
     if not (root / "index.html").exists():
         build(course)
     srv = None
+    from quiz_page import default_quiz_paths
+    quiz_dir = Path(default_quiz_paths(load_config())[0])
     for p in ([port] if port else range(8770, 8800)):
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", p), make_handler(root))
+            srv = ThreadingHTTPServer(("127.0.0.1", p), make_handler(root, quiz_dir))
             break
         except OSError:
             continue

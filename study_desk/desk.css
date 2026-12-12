@@ -340,3 +340,9 @@ table.stats tfoot td { font-weight: 800; border-top: 2px solid var(--accent); bo
 .opt .opt-img { grid-column: 2; }
 .options.pics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .options.pics .opt-img { max-height: 170px; }
+
+/* 정답 고치기 */
+.fix-box { margin-top: 18px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
+.fix-box p { margin: 4px 0 8px; }
+.fix-box button { min-width: 2.6em; font-size: 1.05rem; }
+.fix-box button.current { border-color: var(--good); color: var(--good); opacity: 1; }

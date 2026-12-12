@@ -463,3 +463,66 @@ def test_formative_ox_and_picture_options_on_the_desk(tmp_path, monkeypatch):
     assert "F07-02" not in qs and data["left_out"] == ["7강 완전 이진 트리는?"]
     assert qs["F07-03"]["opt_imgs"] == ["p1.png", "p2.png", "p3.png", "p4.png"]
     assert "opt_imgs" not in qs["F07-01"]
+
+
+# ---- 정답 고치기 (AI 가 정한 답이 틀렸을 때) -------------------------------
+def _desk_with_bank(tmp_path, answer_by="AI"):
+    quiz = tmp_path / "퀴즈"
+    quiz.mkdir()
+    bank = {"course": "자료구조", "seq": 7, "name": "트리", "questions": [
+        {"qid": "129265", "source": "형성평가", "question": "Q3 완전 이진 트리는?",
+         "options": [{"no": i, "text": f"보기{i}"} for i in range(1, 5)],
+         "answer_no": 1, "answer_text": "", "explanation": "", "answer_by": answer_by}]}
+    (quiz / "자료구조_7강.json").write_text(json.dumps(bank, ensure_ascii=False), encoding="utf-8")
+    q = sd.from_bank(bank["questions"][0], 7, "형성평가", [], 3, "자료구조_7강.json")
+    data = {"course": "자료구조", "lectures": [], "questions": [q]}
+    (tmp_path / "data.js").write_text("window.DESK = " + json.dumps(data, ensure_ascii=False) + ";\n",
+                                      encoding="utf-8")
+    return quiz, data
+
+
+def test_fixed_answers_regrade_the_records(tmp_path):
+    _quiz, data = _desk_with_bank(tmp_path)
+    q = data["questions"][0]
+    assert q["bank"] == "자료구조_7강.json" and q["bank_qid"] == "129265" and sd.fixable(q)
+    events = [{"t": "attempt", "qid": "F07-03", "chosen": 3, "answer": 1, "correct": False},
+              {"t": "fix", "qid": "F07-03", "answer": 3, "prev": 1},
+              {"t": "fix", "qid": "F07-03", "answer": "x"}]              # 깨진 기록은 무시
+    got = sd.apply_fixes(data, events)
+    assert got[0]["correct"] is True and got[0]["answer"] == 3
+    assert events[0]["correct"] is False                                 # 원본은 그대로
+    assert "지금 틀린 상태인 문제 (0)" in sd.log_note(data, events)
+
+
+def test_school_answers_cannot_be_fixed(tmp_path):
+    quiz, data = _desk_with_bank(tmp_path, answer_by="")
+    q = data["questions"][0]
+    assert q["verified"] == "학교 정답" and not sd.fixable(q)
+    events = [{"t": "attempt", "qid": "F07-03", "chosen": 3, "answer": 1, "correct": False},
+              {"t": "fix", "qid": "F07-03", "answer": 3}]
+    assert sd.apply_fixes(data, events)[0]["correct"] is False
+    assert not sd.fix_bank(quiz, "자료구조_7강.json", "129265", 3)
+    assert not sd.fix_bank(quiz, "../자료구조_7강.json", "129265", 3)   # 경로가 섞인 이름
+
+
+def test_the_server_writes_a_fix_into_the_quiz_bank(tmp_path):
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    quiz, _data = _desk_with_bank(tmp_path)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), sd.make_handler(tmp_path, quiz))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        body = json.dumps([{"t": "fix", "qid": "F07-03", "answer": 4, "prev": 1}]).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/api/events",
+                                     data=body, headers={"Content-Type": "application/json"})
+        assert json.loads(urllib.request.urlopen(req).read())["saved"] == 1
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    q = json.loads((quiz / "자료구조_7강.json").read_text(encoding="utf-8"))["questions"][0]
+    assert q["answer_no"] == 4 and q["answer_by"] == "직접"
+    # 다시 만들면 데스크에 '직접 고친 답' 으로 나오고, 또 고칠 수 있다
+    again = sd.from_bank(q, 7, "형성평가", [], 3, "자료구조_7강.json")
+    assert again["verified"] == "직접 고친 답" and again["answer"] == 4 and sd.fixable(again)

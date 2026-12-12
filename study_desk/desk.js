@@ -141,6 +141,56 @@ async function recordAttempt(q, chosen, unsure, extra = {}) {
   return ev;
 }
 
+/* ───────── 정답 고치기 ───────── */
+/* AI 가 정한 답(AI 풀이 답·AI 문제)은 틀릴 수 있다. 직접 고친 답은 'fix' 기록으로 남기고
+   데스크를 열 때마다 그 답으로 풀이 기록을 다시 채점한다. 퀴즈 은행 문항이면 서버가 은행
+   파일도 고친다(앱 퀴즈 화면·PDF 도 같은 답). 학교 정답은 고칠 수 없다 — 나중에 학교
+   정답이 들어온 문항은 예전에 고친 기록이 있어도 학교 정답을 따른다. */
+const canFix = q => !!q && (q.src === "AI 문제" || /^(AI 풀이|직접 고친)/.test(q.verified || ""));
+function applyFixes() {
+  const fixes = {};
+  for (const e of store.events) {
+    const q = Q[e.qid];
+    if (e.t === "fix" && canFix(q) && e.answer >= 1 && e.answer <= q.options.length) fixes[e.qid] = e.answer;
+  }
+  for (const [qid, ans] of Object.entries(fixes)) { Q[qid].answer = ans; Q[qid].verified = "직접 고친 답"; }
+  for (const e of store.events) {
+    if (e.t === "attempt" && fixes[e.qid] != null) { e.answer = fixes[e.qid]; e.correct = e.chosen === e.answer; }
+  }
+  // 이미 채점한 세트 결과도 새 정답으로
+  for (const part of (currentSet && currentSet.parts) || []) {
+    part.items.forEach((it, i) => {
+      const q = Q[it.qid];
+      if (fixes[it.qid] == null) return;
+      it.answer = it.perm.indexOf(q.answer - 1) + 1;
+      if (part.result) part.result[i].correct = part.result[i].chosen === it.answer;
+    });
+  }
+}
+async function fixAnswer(q, n) {
+  if (!canFix(q) || n === q.answer) return false;
+  const from = CIRCLED[q.answer - 1] || "없음";
+  if (!confirm(`정답을 ${from} → ${CIRCLED[n - 1]} 로 고칠까요?\n이 문항을 푼 기록도 새 정답으로 다시 채점합니다.`)) return false;
+  await addEvents([{ t: "fix", qid: q.id, answer: n, prev: q.answer, date: today(), at: Date.now() }]);
+  applyFixes();
+  toast(`정답을 ${CIRCLED[n - 1]} 로 고쳤습니다`);
+  return true;
+}
+function fixBox(q) {
+  if (!canFix(q)) return null;
+  const mine = q.verified === "직접 고친 답";
+  const row = el("div", { class: "row" });
+  q.options.forEach((_, i) => row.append(el("button", {
+    class: i + 1 === q.answer ? "current" : "", disabled: i + 1 === q.answer,
+    title: i + 1 === q.answer ? "지금 정답" : `${CIRCLED[i]} 을 정답으로`,
+    onclick: async () => { if (await fixAnswer(q, i + 1)) render(); },
+  }, CIRCLED[i])));
+  return el("div", { class: "fix-box no-print" },
+    el("b", {}, mine ? "직접 고친 답입니다" : "정답 고치기"),
+    el("p", { class: "muted" }, mine ? "다시 고치려면 맞는 번호를 누르세요." : "AI 가 정한 답이 틀렸다면 맞는 번호를 누르세요."),
+    row);
+}
+
 /* ───────── 개념 숙달 ───────── */
 function cardHistory(id) {
   const out = [];
@@ -471,6 +521,7 @@ function qMeta(q) {
     el("span", { class: "chip gray" }, q.src + (q.exam ? " · " + q.exam : "")),
     el("span", { class: "chip gray" }, kind),
     q.verified && q.verified.startsWith("AI 풀이") ? el("span", { class: "chip warn" }, q.verified) : null,
+    q.verified === "직접 고친 답" ? el("span", { class: "chip gray", title: "AI 가 정한 답을 직접 고쳤습니다" }, "직접 고친 답") : null,
     q.flag ? el("span", { class: "chip warn", title: q.flag }, "정답표 확인 필요") : null,
     n ? el("span", { class: "chip " + (last.correct ? "" : "warn") }, `${n}번 풂 · 지난번 ${last.correct ? "맞음" : "틀림"}`) : el("span", { class: "chip gray" }, "처음"));
 }
@@ -562,6 +613,7 @@ function feedback(q, chosen) {
         noteLink(c.lec, "옵시디언 노트 열기", c.name))));
   }
   if (q.verified && !q.verified.startsWith("AI 풀이")) box.append(el("p", { class: "muted", style: "font-size:.82rem;margin-top:14px" }, "검증: " + q.verified));
+  put(box, fixBox(q));
   return box;
 }
 function openCard(c) {
@@ -767,7 +819,11 @@ function setResult(part, start) {
       q.flag ? el("div", { class: "field confuse" }, el("b", {}, "정답표 확인 필요"), el("div", { html: md(q.flag) })) : null,
       q.notes && q.notes[orig] ? el("div", { class: "field confuse" }, el("b", {}, "고른 보기는"), el("div", { html: md(q.notes[orig]) })) : null,
       q.why ? el("div", { html: md(q.why) }) : el("p", { class: "muted" }, "정답 출처: " + (q.verified || "")),
-      c ? el("div", { class: "row", style: "margin-top:6px" }, el("button", { onclick: () => openCard(c) }, `개념: ${c.lec}강 ${c.name}`)) : null));
+      el("div", { class: "row", style: "margin-top:6px" },
+        c ? el("button", { onclick: () => openCard(c) }, `개념: ${c.lec}강 ${c.name}`) : null,
+        canFix(q) ? el("button", { class: "no-print", title: "AI 가 정한 답이 틀렸을 때",
+          onclick: async () => { if (await fixAnswer(q, orig + 1)) render(); } },
+          `내 답(${CIRCLED[r.chosen - 1]})이 맞아요 — 정답 고치기`) : null)));
   }
   return box;
 }
@@ -878,6 +934,7 @@ for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("c
   document.title = (D.course || "학습") + " 데스크";
   $("#built").textContent = D.built ? "만든 시각 " + D.built : "";
   await loadEvents();
+  applyFixes();
   paintSaveMode();
   render();
 })();
