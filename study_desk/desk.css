@@ -223,6 +223,9 @@ details.card[open] > summary::before { content: "－"; }
 .slide img { width: 100%; max-width: 760px; border: 1px solid var(--line); border-radius: 8px; display: block; }
 .runbox { margin: 4px 0 10px; }
 .runbox .out { white-space: pre-wrap; background: var(--paper); border-style: dashed; }
+.run-out { margin-top: 6px; }
+.run-fig { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; background: #fff; }
+.run-why { font-size: .85rem; margin: 2px 0 8px; }
 .checklist { margin: 0; padding-left: 22px; }
 .checklist li { margin: 4px 0; }
 

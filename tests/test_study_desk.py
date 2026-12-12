@@ -257,3 +257,65 @@ def test_leftover_answer_slots_rotate_between_lectures():
         qs = [_q(options=[f"a{i}", f"b{i}", f"c{i}", f"d{i}"], answer=1) for i in range(10)]
         total.update(q["answer"] for q in sg.balance(qs, seed=lec))
     assert max(total.values()) - min(total.values()) <= 2
+
+
+def test_note_fragments_run_like_a_notebook(tmp_path, monkeypatch):
+    """노트 코드는 앞 칸의 df 를 쓰는 조각이다 — 혼자 안 되면 앞 칸을 먼저 돌린다."""
+    calls = []
+
+    def fake_run(code, timeout=30, prefix="", figs=False):
+        calls.append((code, prefix))
+        if "missing.csv" in code:
+            return {"ok": False, "out": "", "err": "FileNotFoundError: missing.csv", "figs": []}
+        if "print(df" in code and "df =" not in prefix + code:
+            return {"ok": False, "out": "", "err": "NameError: name 'df' is not defined", "figs": []}
+        return {"ok": True, "out": "(2, 1)\n" if "print" in code else "", "err": "",
+                "figs": [b"png"] if figs else []}
+
+    monkeypatch.setattr(sr, "run_code", fake_run)
+    lec = {"groups": [{"items": [
+        {"code": ["df = pd.DataFrame({'a': [1, 2]})"]},
+        {"code": ["print(df.shape)", "pd.read_csv('missing.csv')"]},
+        {"code": ["!pip install x\nimport matplotlib.pyplot as plt\nplt.plot([1])\nplt.show()"]},
+    ]}]}
+    cache = {}
+    assert sd.run_lecture(lec, cache, tmp_path) == 3
+    b = [blk for g in lec["groups"] for it in g["items"] for blk in it["code"]]
+    assert b[0]["ok"] and b[1]["ok"] and b[1]["out"] == "(2, 1)\n"
+    assert not b[2]["ok"] and b[2]["why"] == "강의 데이터 파일이 있어야 돌아갑니다"
+    assert b[3]["ok"] and b[3]["figs"] and (tmp_path / b[3]["figs"][0]).exists()
+    assert "!pip" not in calls[-1][0]                     # 코랩 전용 줄은 뺀다
+    assert b[1]["src"] == "print(df.shape)"               # 화면에는 원래 코드
+    n = len(calls)
+    sd.run_lecture(lec, cache, tmp_path)                  # 두 번째는 캐시에서
+    assert len(calls) == n
+
+
+def test_reasons_for_code_that_does_not_run():
+    assert sd.why_not_run("허용하지 않은 import: os").startswith("파일·인터넷")
+    assert sd.why_not_run("ModuleNotFoundError: No module named 'missingno'").startswith("missingno")
+    assert sd.why_not_run("NameError: name 'df'").startswith("앞 실습")
+    assert sr.exec_source("!pip install a\n%matplotlib inline\nplt.rc('font', family='NanumBarunGothic')") \
+        == "plt.rc('font', family='Malgun Gothic')"
+    assert sr.uses_plot("sns.heatmap(df)") and not sr.uses_plot("print(1)")
+
+
+def test_attempts_are_also_written_as_an_obsidian_note(tmp_path):
+    """옵시디언은 .jsonl 을 보여 주지 않는다 — 풀 때마다 풀이기록.md 도 고쳐 쓴다."""
+    data = {"course": "오픈소스기반데이터분석",
+            "lectures": [{"lec": 12, "title": "정형 데이터 분석", "groups": [
+                {"items": [{"id": "L12-05", "name": "merge 메소드"}]}]}],
+            "questions": [{"id": "G12-07", "src": "AI 문제", "stem": "merge 설명으로 **않은** 것은?",
+                           "options": ["a", "b", "c", "d"], "notes": ["n1", "n2", "n3", "n4"],
+                           "why": "left 는 왼쪽 기준", "code": ""}]}
+    (tmp_path / "data.js").write_text("window.DESK = " + json.dumps(data, ensure_ascii=False) + ";\n",
+                                      encoding="utf-8")
+    sd.append_events(tmp_path / sd.LOG_FILE, [
+        {"t": "attempt", "qid": "G12-07", "lec": 12, "kind": "concept", "concept": "L12-05",
+         "chosen": 1, "answer": 2, "correct": False, "unsure": True, "date": "2026-12-12", "at": 1}])
+    sd.write_log_note(tmp_path)
+    note = (tmp_path / sd.LOG_NOTE).read_text(encoding="utf-8")
+    assert "유형: 풀이기록" in note and "| 12강 정형 데이터 분석 | 1 | 0%" in note
+    assert "- 고른 답: ① a" in note and "- 정답: ② b" in note
+    assert "- 고른 보기는: n1" in note and "- 개념: 12강 merge 메소드" in note
+    assert "**모름** (1): 12강 merge 메소드" in note

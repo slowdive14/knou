@@ -30,6 +30,9 @@ from study_gen import desk_dir
 ASSET_DIR = Path(__file__).resolve().parent / "study_desk"
 ASSETS = ("index.html", "desk.js", "desk.css")
 LOG_FILE = "풀이기록.jsonl"
+RUN_CACHE = "실행캐시.json"   # 코드를 돌린 결과(같은 코드는 다시 돌리지 않는다)
+RUN_WORKERS = 4               # 강 여러 개를 함께 돌린다(한 강 안은 차례대로)
+RUN_TIMEOUT = 60
 CAPTURE_DIR = "_captures"
 MAX_POST = 64 * 1024
 
@@ -105,6 +108,120 @@ def lecture_view(note: dict, gen: dict) -> dict:
             "summary": note.get("summary") or [],
             "checklist": note.get("checklist") or [],
             "groups": groups, "pairs": (gen or {}).get("pairs") or []}
+
+
+# ---------------------------------------------------------------------------
+# 코드 실행 — 만들 때 미리 돌려 결과·그림을 담는다
+# ---------------------------------------------------------------------------
+def why_not_run(err: str) -> str:
+    """실행 실패 → 사람에게 보일 까닭 한 줄."""
+    e = str(err or "")
+    if "허용하지 않은" in e:
+        return "파일·인터넷을 다루는 코드라 여기서는 돌리지 않습니다"
+    if "FileNotFoundError" in e or "No such file" in e:
+        return "강의 데이터 파일이 있어야 돌아갑니다"
+    if "ModuleNotFoundError" in e:
+        m = re.search(r"No module named '([^']+)'", e)
+        return f"{m.group(1) if m else '라이브러리'} 가 설치되어 있지 않아 돌리지 못했습니다"
+    if "NameError" in e:
+        return "앞 실습에서 만든 데이터가 있어야 돌아갑니다"
+    if "끝나지 않았습니다" in e:
+        return "실행이 너무 오래 걸려 멈췄습니다"
+    if "SyntaxError" in e or "문법 오류" in e:
+        return "코드 조각이라 그대로는 실행되지 않습니다"
+    return "여기서는 실행하지 못했습니다"
+
+
+def _key(*parts) -> str:
+    import hashlib
+    return hashlib.sha1("\x00".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def _run_cached(cache: dict, img_dir: Path, code: str, prefix: str = "") -> dict:
+    import study_runner as sr
+
+    key = _key(prefix, code)
+    if key in cache:
+        return cache[key]
+    figs = sr.uses_plot(prefix + code)
+    r = sr.run_code(code, timeout=RUN_TIMEOUT, prefix=prefix, figs=figs)
+    names = []
+    for i, png in enumerate(r.get("figs") or [], start=1):
+        name = f"run/{key}-{i}.png"
+        (img_dir / "run").mkdir(parents=True, exist_ok=True)
+        (img_dir / name).write_bytes(png)
+        names.append(name)
+    got = {"ok": bool(r["ok"]), "out": (r["out"] or "")[-4000:], "figs": names,
+           "why": "" if r["ok"] else why_not_run(r["err"])}
+    cache[key] = got
+    return got
+
+
+def run_lecture(lec: dict, cache: dict, img_dir: Path) -> int:
+    """강 하나의 코드를 노트북처럼 차례로 돌린다 → 돌아간 블록 수.
+
+    혼자 돌려 보고, 안 되면 앞에서 돌아간 코드를 먼저 돌린 뒤 다시 돌린다.
+    card["code"] 는 {"src", "ok", "out", "figs", "why"} 목록이 된다.
+    """
+    import study_runner as sr
+
+    done: list = []          # 지금까지 돌아간 코드(실행용)
+    n = 0
+    for g in lec["groups"]:
+        for it in g["items"]:
+            blocks = []
+            for src in it.get("code") or []:
+                src = src["src"] if isinstance(src, dict) else src
+                code = sr.exec_source(src)
+                r = _run_cached(cache, img_dir, code)
+                if not r["ok"] and done:
+                    # 앞 칸이 만든 것을 쓰는 조각 — 앞에서 돌아간 코드를 먼저 돌린다
+                    r2 = _run_cached(cache, img_dir, code, "\n".join(done))
+                    if r2["ok"] or r["why"].startswith("앞 실습"):
+                        r = r2
+                if r["ok"]:
+                    done.append(code)
+                    n += 1
+                blocks.append(dict(r, src=src))
+            it["code"] = blocks
+    return n
+
+
+def run_all(data: dict, out: Path, on_event=None) -> None:
+    """강마다 코드를 돌리고, 코드 문항도 돌려 결과를 담는다(캐시를 쓴다)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import study_runner as sr
+
+    log = on_event or _log
+    if sr.data_python() is None:
+        log("   (pandas 가 있는 파이썬이 없어 코드 실행 결과는 넣지 않습니다)")
+        return
+    cache_path = out / RUN_CACHE
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    before = len(cache)
+    img_dir = out / "img"
+    if before == 0:
+        log("   코드를 처음 돌려 봅니다 — 몇 분 걸립니다(다음부터는 바로 됩니다)")
+    with ThreadPoolExecutor(max_workers=RUN_WORKERS) as ex:
+        counts = list(ex.map(lambda lec: run_lecture(lec, cache, img_dir),
+                             data["lectures"]))
+    for q in data["questions"]:
+        code = sr.exec_source(q.get("code") or "")
+        if code.strip() and "㉠" not in code:
+            q["run"] = _run_cached(cache, img_dir, code)
+    try:
+        cache_path.write_text(json.dumps(cache, ensure_ascii=False),
+                              encoding="utf-8")
+    except OSError:
+        pass
+    total = sum(len(it.get("code") or []) for lec in data["lectures"]
+                for g in lec["groups"] for it in g["items"])
+    log(f"   코드 {total}개 중 {sum(counts)}개를 돌려 결과를 담았습니다"
+        f"(새로 돌린 것 {len(cache) - before}개)")
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +318,7 @@ def build(course: str, on_event=None) -> Path:
             if name and not _copy(quiz_img / name, out / "img" / name):
                 q[key] = ""
                 missing += 1
+    run_all(data, out, on_event=log)
     (out / "data.js").write_text(
         "window.DESK = " + json.dumps(data, ensure_ascii=False) + ";\n",
         encoding="utf-8")
@@ -247,6 +365,123 @@ def append_events(path: Path, events: list) -> int:
     return len(good)
 
 
+LOG_NOTE = "풀이기록.md"     # 옵시디언에서 보이는 기록(.jsonl 은 목록에 안 보인다)
+LEVELS = ("모름", "헷갈림", "앎")
+CIRCLED = "①②③④"
+
+
+def load_desk_data(root: Path) -> dict:
+    """data.js → dict(없거나 깨졌으면 빈 dict)."""
+    try:
+        text = (root / "data.js").read_text(encoding="utf-8")
+        return json.loads(text[text.index("{"):text.rstrip().rstrip(";").rindex("}") + 1])
+    except (OSError, ValueError):
+        return {}
+
+
+def _pct(a: int, b: int) -> str:
+    return f"{round(a * 100 / b)}%" if b else "–"
+
+
+def log_note(data: dict, events: list) -> str:
+    """풀이 기록 → 옵시디언 노트(마크다운)."""
+    qs = {q["id"]: q for q in data.get("questions") or []}
+    cards = {c["id"]: dict(c, lec=lec["lec"]) for lec in data.get("lectures") or []
+             for g in lec["groups"] for c in g["items"]}
+    titles = {lec["lec"]: lec["title"] for lec in data.get("lectures") or []}
+    att = [e for e in events if e.get("t") == "attempt"]
+    ok = sum(1 for a in att if a.get("correct"))
+    unsure = [a for a in att if a.get("unsure")]
+    code = [a for a in att if a.get("kind") == "code"]
+    con = [a for a in att if a.get("kind") != "code"]
+    course = data.get("course") or ""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    out = ["---", f"과목: {course}", "유형: 풀이기록", f"갱신: {now}", "---", "",
+           f"# {course} 풀이 기록", "",
+           "> 학습 데스크에서 풀 때마다 저절로 고쳐 쓰는 노트입니다. 원본 기록은 같은 폴더의 풀이기록.jsonl.",
+           "",
+           f"- 푼 횟수 **{len(att)}** · 정답률 **{_pct(ok, len(att))}**"
+           f" (개념 {_pct(sum(a.get('correct', False) for a in con), len(con))}"
+           f" · 코드 {_pct(sum(a.get('correct', False) for a in code), len(code))})",
+           f"- ? 표시 {len(unsure)}문항 중 맞힌 것 {sum(1 for a in unsure if a.get('correct'))}",
+           ""]
+    # 강별
+    by_lec: dict = {}
+    for a in att:
+        by_lec.setdefault(a.get("lec"), []).append(a)
+    if by_lec:
+        out += ["## 강별", "", "| 강 | 푼 횟수 | 정답률 | 개념 | 코드 |", "|---|---|---|---|---|"]
+        for lec in sorted(k for k in by_lec if k is not None):
+            a = by_lec[lec]
+            c = [x for x in a if x.get("kind") == "code"]
+            n = [x for x in a if x.get("kind") != "code"]
+            out.append(f"| {lec}강 {titles.get(lec, '')} | {len(a)} | "
+                       f"{_pct(sum(x.get('correct', False) for x in a), len(a))} | "
+                       f"{_pct(sum(x.get('correct', False) for x in n), len(n))} | "
+                       f"{_pct(sum(x.get('correct', False) for x in c), len(c))} |")
+        out.append("")
+    # 틀린 문제와 헷갈린 문제(문항마다 가장 최근 풀이)
+    last: dict = {}
+    for a in att:
+        last[a.get("qid")] = a
+    def item(a):
+        q = qs.get(a.get("qid")) or {}
+        opts = q.get("options") or []
+        def opt(n):
+            return f"{CIRCLED[n - 1]} {opts[n - 1]}" if 1 <= n <= len(opts) else str(n)
+        lines = [f"### {a.get('lec')}강 · {q.get('src', '')} · {a.get('date', '')}"
+                 + (" · ?" if a.get("unsure") else ""), "",
+                 str(q.get("stem") or a.get("qid")), ""]
+        if q.get("code"):
+            lines += ["```python", q["code"], "```", ""]
+        lines.append(f"- 고른 답: {opt(int(a.get('chosen') or 0))}")
+        lines.append(f"- 정답: {opt(int(a.get('answer') or 0))}")
+        notes = q.get("notes") or []
+        ch = int(a.get("chosen") or 0)
+        if not a.get("correct") and 1 <= ch <= len(notes) and notes[ch - 1]:
+            lines.append(f"- 고른 보기는: {notes[ch - 1]}")
+        if q.get("why"):
+            lines.append(f"- 해설: {q['why']}")
+        card = cards.get(a.get("concept"))
+        if card:
+            lines.append(f"- 개념: {card['lec']}강 {card['name']}")
+        return lines + [""]
+    wrong = [a for a in last.values() if not a.get("correct")]
+    shaky = [a for a in last.values() if a.get("correct") and a.get("unsure")]
+    out += [f"## 지금 틀린 상태인 문제 ({len(wrong)})", ""]
+    for a in sorted(wrong, key=lambda x: -(x.get("at") or 0)):
+        out += item(a)
+    if shaky:
+        out += [f"## 맞혔지만 헷갈린 문제 ({len(shaky)})", ""]
+        for a in sorted(shaky, key=lambda x: -(x.get("at") or 0)):
+            out += item(a)
+    # 개념 상태(가장 최근 표시나 풀이)
+    state: dict = {}
+    for e in sorted(events, key=lambda x: x.get("at") or 0):
+        if e.get("t") == "mark" and e.get("card"):
+            state[e["card"]] = int(e.get("level") or 0)
+        elif e.get("t") == "attempt" and e.get("concept"):
+            state[e["concept"]] = 0 if not e.get("correct") else 1 if e.get("unsure") else 2
+    if state:
+        out += ["## 개념 상태", ""]
+        for lv in (0, 1, 2):
+            ids = [cid for cid, v in state.items() if v == lv and cid in cards]
+            if ids:
+                names = ", ".join(f"{cards[i]['lec']}강 {cards[i]['name']}"
+                                  for i in sorted(ids))
+                out.append(f"- **{LEVELS[lv]}** ({len(ids)}): {names}")
+        out.append("")
+    return "\n".join(out)
+
+
+def write_log_note(root: Path) -> None:
+    try:
+        text = log_note(load_desk_data(root), read_events(root / LOG_FILE))
+        (root / LOG_NOTE).write_text(text, encoding="utf-8")
+    except Exception:  # noqa: BLE001 - 노트가 안 써져도 기록은 남았다
+        pass
+
+
 def make_handler(root: Path):
     from http.server import SimpleHTTPRequestHandler
 
@@ -287,7 +522,10 @@ def make_handler(root: Path):
             except ValueError:
                 return self._json(400, {"error": "JSON 이 아닙니다"})
             events = got if isinstance(got, list) else [got]
-            return self._json(200, {"saved": append_events(log_path, events)})
+            saved = append_events(log_path, events)
+            if saved:
+                write_log_note(root)
+            return self._json(200, {"saved": saved})
 
         def end_headers(self):
             if self.path.endswith((".js", ".css", ".html")) or self.path == "/":
@@ -316,10 +554,11 @@ def serve(course: str, port: int = 0, open_browser: bool = True) -> None:
     if srv is None:
         _log("■ 빈 포트를 찾지 못했습니다.")
         return
+    write_log_note(root)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     _log(f"■ 학습 데스크: {url}")
-    _log("   이 창을 닫거나 [중지]를 누르면 꺼집니다. 기록은 "
-         f"{root / LOG_FILE} 에 쌓입니다.")
+    _log("   [멈춤]을 누르면 꺼집니다. 기록은 볼트의 "
+         f"{root / LOG_NOTE}(옵시디언에서 보임)와 {LOG_FILE} 에 쌓입니다.")
     if open_browser:
         webbrowser.open(url)
     try:

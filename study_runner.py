@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -82,28 +83,88 @@ def data_python() -> str | None:
     return None
 
 
-def run_code(code: str, timeout: int = TIMEOUT) -> dict:
-    """코드를 돌린다 → {"ok", "out", "err"}. 안전하지 않으면 ok=False, err 에 까닭."""
+SPLIT = "<<<KNOU-SPLIT>>>"
+# 노트 조각은 앞 칸의 import 를 전제로 한다 — 흔한 두 줄은 늘 먼저 넣는다
+BASE_PRELUDE = "import pandas as pd\nimport numpy as np\n"
+# 그림: plt.show() 를 가로채 PNG 로 저장한다. 한글 글꼴은 윈도우의 맑은 고딕.
+PLOT_PRELUDE = '''
+import matplotlib as _knou_mpl
+_knou_mpl.use("Agg")
+import matplotlib.pyplot as _knou_plt
+_knou_plt.rcParams["font.family"] = "Malgun Gothic"
+_knou_plt.rcParams["axes.unicode_minus"] = False
+_knou_n = [0]
+def _knou_save(*a, **k):
+    for num in _knou_plt.get_fignums():
+        _knou_n[0] += 1
+        _knou_plt.figure(num).savefig("fig_%02d.png" % _knou_n[0], dpi=80,
+                                      bbox_inches="tight")
+    _knou_plt.close("all")
+_knou_plt.show = _knou_save
+'''
+MARK = '''
+import glob as _knou_glob, os as _knou_os
+for _f in _knou_glob.glob("fig_*.png"):
+    _knou_os.remove(_f)
+print("%s", flush=True)
+''' % SPLIT
+_FONT_RE = re.compile(r"Nanum[A-Za-z]*")
+_PLOT_RE = re.compile(r"\b(plt|matplotlib|seaborn|sns)\b|\.plot\(|\.hist\(")
+
+
+def exec_source(code: str) -> str:
+    """실행용 코드 — 코랩 전용 줄('!pip …', '%matplotlib …')을 빼고 나눔 글꼴을 바꾼다."""
+    lines = [ln for ln in str(code or "").splitlines()
+             if not ln.lstrip().startswith(("!", "%"))]
+    return _FONT_RE.sub("Malgun Gothic", "\n".join(lines))
+
+
+def uses_plot(code: str) -> bool:
+    return bool(_PLOT_RE.search(str(code or "")))
+
+
+def run_code(code: str, timeout: int = TIMEOUT, prefix: str = "",
+             figs: bool = False) -> dict:
+    """코드를 돌린다 → {"ok", "out", "err", "figs": [PNG bytes]}.
+
+    prefix 를 주면 그 코드를 먼저 돌린 뒤(출력은 버린다) code 를 돌린다 —
+    노트북에서 앞 칸을 실행해 둔 것과 같다. figs=True 면 그림을 PNG 로 받는다.
+    안전하지 않으면 ok=False, err 에 까닭.
+    """
     try:
         check_safe(code)
+        if prefix:
+            check_safe(prefix)
     except UnsafeCode as e:
-        return {"ok": False, "out": "", "err": str(e)}
+        return {"ok": False, "out": "", "err": str(e), "figs": []}
     py = data_python()
     if py is None:
-        return {"ok": False, "out": "", "err": "pandas 가 있는 파이썬을 찾지 못했습니다"}
+        return {"ok": False, "out": "", "figs": [],
+                "err": "pandas 가 있는 파이썬을 찾지 못했습니다"}
+    script = BASE_PRELUDE + (PLOT_PRELUDE if figs else "")
+    if prefix:
+        script += prefix + "\n" + MARK
+    script += code + ("\n_knou_save()\n" if figs else "\n")
     env = dict(os.environ, MPLBACKEND="Agg", PYTHONIOENCODING="utf-8",
                PYTHONWARNINGS="ignore")
     with tempfile.TemporaryDirectory(prefix="knou_run_") as tmp:
         src = Path(tmp) / "q.py"
-        src.write_text(code, encoding="utf-8")
+        src.write_text(script, encoding="utf-8")
         try:
             r = subprocess.run([py, "-I", str(src)], cwd=tmp, env=env,
                                capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
-            return {"ok": False, "out": "", "err": f"{timeout}초 안에 끝나지 않았습니다"}
+            return {"ok": False, "out": "", "figs": [],
+                    "err": f"{timeout}초 안에 끝나지 않았습니다"}
         out = r.stdout.decode("utf-8", "replace")
         err = r.stderr.decode("utf-8", "replace")
-    return {"ok": r.returncode == 0, "out": out, "err": err[-600:]}
+        pngs = [f.read_bytes() for f in sorted(Path(tmp).glob("fig_*.png"))]
+    if prefix:
+        if SPLIT not in out:            # 앞 칸에서 이미 멈췄다
+            return {"ok": False, "out": "", "err": err[-600:], "figs": []}
+        out = out.split(SPLIT, 1)[1].lstrip("\r\n")
+    return {"ok": r.returncode == 0, "out": out, "err": err[-600:],
+            "figs": pngs}
 
 
 def norm_out(text: str) -> str:

@@ -7,7 +7,6 @@ const CIRCLED = ["①", "②", "③", "④"];
 const LEVEL_NAME = ["모름", "헷갈림", "앎"];
 const DAY = 86400000;
 const INTERVALS = [0, 1, 3, 7, 14, 30];      // 연속으로 '앎' 이 된 횟수 → 다음 복습까지 일수
-const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js";
 const STORE_KEY = "desk-events:" + D.course;
 const UI_KEY = "desk-ui:" + D.course;
 
@@ -108,7 +107,7 @@ async function addEvents(evs) {
 }
 function paintSaveMode() {
   const s = $("#save-mode");
-  if (store.mode === "server") { s.textContent = "기록: 볼트에 저장"; s.className = "save"; s.title = "학습데스크 폴더의 풀이기록.jsonl"; }
+  if (store.mode === "server") { s.textContent = "기록: 볼트에 저장 (풀이기록.md)"; s.className = "save"; s.title = "볼트의 학습데스크/" + D.course + "/풀이기록.md — 풀 때마다 고쳐 씁니다"; }
   else { s.textContent = "기록: 이 브라우저에만 저장"; s.className = "save local"; s.title = "study_desk.py open 으로 열면 볼트에 저장됩니다"; }
 }
 function attempts() { return store.events.filter(e => e.t === "attempt"); }
@@ -160,59 +159,26 @@ function lectureMeter(lec) {
     el("i", { class: "k0", style: `width:${n[0] * 100 / total}%` }));
 }
 
-/* ───────── 코드 실행 (브라우저 안의 파이썬) ───────── */
-let pyReady = null;
-function loadPy() {
-  if (!pyReady) {
-    pyReady = new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = PYODIDE;
-      s.onload = async () => {
-        try {
-          const py = await window.loadPyodide();
-          await py.loadPackage(["pandas", "numpy"]);
-          // pandas 가 내는 안내 경고(pyarrow 등)가 출력을 가리지 않게
-          await py.runPythonAsync("import warnings\nwarnings.filterwarnings('ignore')");
-          resolve(py);
-        } catch (e) { reject(e); }
-      };
-      s.onerror = () => reject(new Error("브라우저용 파이썬을 불러오지 못했습니다(인터넷 연결 확인)"));
-      document.head.append(s);
-    });
-    pyReady.catch(() => { pyReady = null; });
+/* ───────── 코드와 실행 결과 ─────────
+   데스크를 만들 때 코드를 실제로 돌려(같은 강 앞 칸을 이어서) 결과와 그림을 담아 둔다. */
+function codeBlock(block, { label = "실행 결과 보기" } = {}) {
+  const b = typeof block === "string" ? { src: block } : (block || {});
+  const wrap = el("div", { class: "runbox" }, el("pre", {}, el("code", {}, b.src || "")));
+  if (b.ok === undefined) return wrap;
+  if (!b.ok) {
+    wrap.append(el("p", { class: "muted run-why" }, "▷ " + (b.why || "여기서는 실행하지 못했습니다")));
+    return wrap;
   }
-  return pyReady;
-}
-async function runPython(code) {
-  const py = await loadPy();
-  let out = "";
-  py.setStdout({ batched: s => { out += s + "\n"; } });
-  py.setStderr({ batched: () => { /* 경고는 숨긴다 — 오류는 아래 catch 에서 보인다 */ } });
-  try {
-    await py.loadPackagesFromImports(code);
-    const r = await py.runPythonAsync(code);
-    if (r !== undefined && r !== null && !out.trim()) out = String(r);
-  } catch (e) {
-    const msg = String(e && e.message || e).trim().split("\n");
-    out += (out ? "\n" : "") + "⚠ " + msg.slice(-2).join("\n");
-  }
-  return out.trim() || "(출력 없음)";
-}
-function codeBlock(code, { runnable = true } = {}) {
-  const wrap = el("div", { class: "runbox" }, el("pre", {}, el("code", {}, code)));
-  if (!runnable) return wrap;
-  const out = el("pre", { class: "out", hidden: true });
+  const out = el("div", { class: "run-out", hidden: true });
+  if ((b.out || "").trim()) out.append(el("pre", { class: "out" }, b.out.replace(/\s+$/, "")));
+  for (const f of b.figs || []) out.append(el("img", { class: "run-fig", src: "img/" + f, alt: "실행 결과 그림", loading: "lazy" }));
+  if (!out.childNodes.length) out.append(el("p", { class: "muted" }, "(출력 없음 — 변수만 만드는 코드입니다)"));
   const btn = el("button", {
-    class: "no-print", onclick: async () => {
-      btn.disabled = true;
-      out.hidden = false;
-      out.textContent = pyReady ? "실행 중…" : "브라우저용 파이썬을 처음 불러오는 중입니다(10~20초)…";
-      try { out.textContent = await runPython(code); }
-      catch (e) { out.textContent = "⚠ " + e.message; }
-      btn.disabled = false;
-      btn.textContent = "다시 실행";
+    class: "no-print", onclick: () => {
+      out.hidden = !out.hidden;
+      btn.textContent = out.hidden ? label : "결과 접기";
     },
-  }, "실행해 보기");
+  }, label);
   wrap.append(btn, out);
   return wrap;
 }
@@ -479,8 +445,8 @@ function feedback(q, chosen) {
       el("ul", { class: "notes" }, q.notes.map((t, i) => el("li", { class: i + 1 === q.answer ? "ans" : i + 1 === chosen ? "pick" : "" },
         el("span", { class: "no" }, CIRCLED[i]), el("span", { html: md(t) })))));
   }
-  if (q.code) {
-    box.append(el("h3", { class: "sub" }, "직접 돌려 보기"), codeBlock(q.code));
+  if (q.code && q.run) {
+    box.append(el("h3", { class: "sub" }, "실제로 돌려 본 결과"), codeBlock(Object.assign({ src: q.code }, q.run), { label: "결과 보기" }));
   }
   const c = CARDS[q.concept_id];
   if (c) {
