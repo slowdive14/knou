@@ -104,20 +104,27 @@ def code_share(note: dict) -> float:
 
 
 def parse_json(text: str) -> dict:
+    """AI 응답 → dict. 코드 속 '\\d' 같은 잘못된 이스케이프나 문자열 안의
+    줄바꿈 때문에 깨진 JSON 도 고쳐서 읽는다(8강 응답이 세 번 이렇게 깨졌다)."""
     s = str(text or "").strip()
     s = re.sub(r"^```[a-zA-Z]*\n?", "", s)
     s = re.sub(r"\n?```$", "", s).strip()
-    try:
-        got = json.loads(s)
-    except ValueError:
-        m = re.search(r"\{.*\}", s, flags=re.S)
-        if not m:
-            return {}
-        try:
-            got = json.loads(m.group(0))
-        except ValueError:
-            return {}
-    return got if isinstance(got, dict) else {}
+    m = re.search(r"\{.*\}", s, flags=re.S)
+    cands = [s] + ([m.group(0)] if m and m.group(0) != s else [])
+    for c in cands:
+        for fix in (lambda t: t, _fix_escapes):
+            try:
+                got = json.loads(fix(c), strict=False)
+            except ValueError:
+                continue
+            if isinstance(got, dict):
+                return got
+    return {}
+
+
+def _fix_escapes(text: str) -> str:
+    """JSON 에서 허용하지 않는 백슬래시(\\d, \\s, \\.)를 두 개로 만든다."""
+    return re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", text)
 
 
 _CIRCLED = "①②③④"
@@ -214,7 +221,8 @@ def balance(questions: list, seed: int = 0) -> list:
     """
     rng = random.Random(seed)
     n = len(questions)
-    targets = [(i % 4) + 1 for i in range(n)]
+    # 4로 나누어떨어지지 않을 때 남는 번호가 늘 ①②가 되지 않게 시작을 seed 로 돌린다
+    targets = [((i + seed) % 4) + 1 for i in range(n)]
     rng.shuffle(targets)
     out = []
     for q, t in zip(questions, targets):
@@ -316,7 +324,7 @@ def generate_lecture(client, course: str, note: dict, md: str,
     pairs = [p for p in got.get("pairs") or []
              if isinstance(p, dict) and p.get("rows") and p.get("cols")]
     return {"pairs": pairs, "questions": chosen, "dropped": dropped,
-            "raw": "" if got.get("questions") else raw[-4000:]}
+            "raw": "" if got.get("questions") else raw}
 
 
 def generate_course(course: str, lectures=None, force=False,

@@ -237,3 +237,23 @@ def test_the_server_only_takes_json_posts(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_broken_json_from_the_model_is_repaired():
+    """8강 응답이 세 번 깨졌다 — 코드 속 '\\d' 와 문자열 안 줄바꿈."""
+    bad = '{"questions": [{"code": "re.sub(r\'\\d+\', \'\', s)", "stem": "a\nb"}]}'
+    got = sg.parse_json(bad)
+    assert got["questions"][0]["code"] == "re.sub(r'\\d+', '', s)"
+    assert got["questions"][0]["stem"] == "a\nb"
+    assert sg.parse_json('```json\n{"pairs": []}\n```') == {"pairs": []}
+    assert sg.parse_json("응답 없음") == {}
+
+
+def test_leftover_answer_slots_rotate_between_lectures():
+    """10문항이면 두 번호가 3번씩 — 강마다 그 두 번호가 달라야 전체가 고르다."""
+    from collections import Counter
+    total = Counter()
+    for lec in range(1, 9):
+        qs = [_q(options=[f"a{i}", f"b{i}", f"c{i}", f"d{i}"], answer=1) for i in range(10)]
+        total.update(q["answer"] for q in sg.balance(qs, seed=lec))
+    assert max(total.values()) - min(total.values()) <= 2
