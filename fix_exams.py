@@ -90,7 +90,7 @@ def repair_bank(client, path: Path, bank: dict, pdf, quiz_dir: Path,
     return res
 
 
-def crop_missing(course=None, year=None) -> int:
+def crop_missing(course=None, year=None, redo=False) -> int:
     """원본 그림이 없는 기출 문항을 모두 시험지에서 잘라 붙인다.
 
     학습 데스크는 기출을 원본 시험지 조각으로 낸다(옮겨 적은 글은 검색·해설용).
@@ -115,7 +115,8 @@ def crop_missing(course=None, year=None) -> int:
     for p, d in fx.exam_banks(quiz_dir, course):
         if lint.is_variant(d) or (year and fx.bank_key(d)[0] != year):
             continue
-        todo = [q for q in d.get("questions") or [] if not q.get(rg.SHEET_FIELD)]
+        todo = [q for q in d.get("questions") or []
+                if redo or not q.get(rg.SHEET_FIELD)]
         if not todo:
             continue
         c = str(d.get("course") or "")
@@ -220,12 +221,14 @@ def main(argv=None) -> int:
                     help="원본 그림으로 내기로 한 문항도 다시 읽어 본다")
     ap.add_argument("--crop-all", action="store_true",
                     help="원본 그림이 없는 기출 문항을 모두 잘라 붙인다(학습 데스크용)")
+    ap.add_argument("--redo", action="store_true",
+                    help="--crop-all 과 함께: 이미 있는 원본 그림도 다시 자른다(AI 다시 읽기 없음)")
     ap.add_argument("--recrop", action="store_true",
                     help="잘라 둔 원본 그림을 모두 다시 자르고, 원본 그림으로 "
                          "내던 문항은 다시 두 번 읽어 본다")
     a = ap.parse_args(argv)
     if a.crop_all:
-        return crop_missing(a.course, a.year)
+        return crop_missing(a.course, a.year, redo=a.redo)
     if a.recrop:
         return recrop_all(a.course, a.year)
 

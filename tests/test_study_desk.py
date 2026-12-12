@@ -382,3 +382,20 @@ def test_q_prefixes_are_removed_and_titles_fall_back_to_the_file_name(tmp_path):
     (tmp_path / "자료구조 2강 - 배열.md").write_text("## 배열\n\n### 정의\n**쉬운 정의**: 같은 자료형\n",
                                                     encoding="utf-8")
     assert sn.load_course_notes(tmp_path, "자료구조")[0]["title"] == "배열"
+
+
+def test_exam_notes_are_attached_without_touching_the_answer(tmp_path):
+    (tmp_path / sd.EXAM_NOTES).write_text(json.dumps({"items": {
+        "2017-2-42": {"why": "후위는 B D C A", "notes": ["a", "b", "c", "d"],
+                      "concept": "L07-12", "flag": "정답표 확인 필요"},
+        "2016-2-36": {"why": "진입 차수", "notes": ["x"], "concept": "없는카드"}}},
+        ensure_ascii=False), encoding="utf-8")
+    notes = sd.load_exam_notes(tmp_path)
+    item = {"answer": 1, "concept_id": "", "why": "", "notes": []}
+    sd.add_exam_note(item, notes["2017-2-42"], {"L07-12"})
+    assert item["answer"] == 1 and item["why"].startswith("후위")
+    assert item["concept_id"] == "L07-12" and item["flag"] == "정답표 확인 필요"
+    other = {"answer": 2, "concept_id": "L07-01"}
+    sd.add_exam_note(other, notes["2016-2-36"], {"L07-12"})
+    assert other["concept_id"] == "L07-01"                  # 없는 카드면 원래 연결 유지
+    assert other["notes"] == ["x", "", "", ""]

@@ -329,6 +329,34 @@ def run_all(data: dict, out: Path, on_event=None) -> None:
 # ---------------------------------------------------------------------------
 # 만들기
 # ---------------------------------------------------------------------------
+EXAM_NOTES = "기출해설.json"    # 기출 보기별 해설(생성/ 폴더) — 원본 그림을 보고 쓴 것
+
+
+def load_exam_notes(gen_dir: Path) -> dict:
+    """생성/기출해설.json → {qid: {"why", "notes", "concept", "flag"?}}."""
+    try:
+        got = json.loads((Path(gen_dir) / EXAM_NOTES).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    items = got.get("items") if isinstance(got, dict) else None
+    return items if isinstance(items, dict) else {}
+
+
+def add_exam_note(item: dict, note, card_ids: set) -> None:
+    """기출 문항에 해설·보기별 판단·개념을 붙인다(정답은 학교 정답표 그대로)."""
+    if not isinstance(note, dict) or not note.get("why"):
+        return
+    item["why"] = str(note["why"])
+    notes = [str(n or "") for n in (note.get("notes") or [])][:4]
+    item["notes"] = notes + [""] * (4 - len(notes))
+    if note.get("concept") in card_ids:
+        item["concept_id"] = note["concept"]
+    item["verified"] = "학교 정답표 · 해설은 원본 시험지를 보고 작성"
+    if note.get("flag"):
+        # 화면이 '정답표 확인 필요' 제목을 달므로 같은 머리말은 뗀다
+        item["flag"] = re.sub(r"^정답표 확인 필요\s*[—–-]\s*", "", str(note["flag"]))
+
+
 def collect(cfg, course: str) -> dict:
     """과목의 데스크 데이터(dict)."""
     from quiz_page import default_quiz_paths
@@ -365,6 +393,8 @@ def collect(cfg, course: str) -> dict:
     # 기출(있는 과목만)
     quiz_dir = Path(default_quiz_paths(cfg)[0])
     all_cards = [c for n in notes for g in n["groups"] for c in g["items"]]
+    card_ids = {c["id"] for c in all_cards}
+    explained = load_exam_notes(gen_dir)
     for p in sorted(quiz_dir.glob("*.json")):
         try:
             bank = json.loads(p.read_text(encoding="utf-8"))
@@ -379,6 +409,7 @@ def collect(cfg, course: str) -> dict:
             item = from_bank(q, lec, "기출", cards or all_cards, 0)
             item["exam"] = exam_label(bank)
             item["no"] = sheet_no(q)
+            add_exam_note(item, explained.get(str(q.get("qid"))), card_ids)
             questions.append(item)
     return {"course": course, "built": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "lectures": lectures, "questions": questions}

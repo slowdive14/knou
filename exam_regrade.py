@@ -165,8 +165,10 @@ def crop_rects(no, boxes, width: float, height: float) -> list:
               if _column(sb, width) == col]
     tops += [sb[1] for lo, hi, sb in shared
              if not lo <= no <= hi and sb[1] > box[1] + 5]
-    bottom = (min(tops) - NEXT_GAP) if tops else min(height,
-                                                      box[3] + BOTTOM_PAD)
+    # 단의 마지막 문항은 본문 끝(height — crop_question 이 꼬리말 앞 위치를 준다)까지.
+    # AI 네모는 아래를 덜 잡는다: 자료구조 2016-2 45번은 네모가 보기 ①에서 끝나
+    # ②~④ 가 잘렸다.
+    bottom = (min(tops) - NEXT_GAP) if tops else height
     own = (cx0, max(0.0, box[1] - TOP_PAD), cx1, max(bottom, box[3]))
     out = []
     for lo, hi, sb in shared:

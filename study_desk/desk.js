@@ -52,8 +52,16 @@ function md(text) {
   if (inList) html += "</ul>";
   return html.replace(/(<br>)+$/, "");
 }
+const TEX = { "\\to": "→", "\\rightarrow": "→", "\\leftarrow": "←", "\\le": "≤", "\\leq": "≤", "\\ge": "≥", "\\geq": "≥",
+  "\\neq": "≠", "\\times": "×", "\\cdot": "·", "\\lceil": "⌈", "\\rceil": "⌉", "\\log": "log", "\\infty": "∞" };
+/* 노트의 $수식$ — 기호만 바꿔 글로 보인다(수식 렌더러 없이) */
+function tex(s) {
+  return s.replace(/\$([^$\n]+)\$/g, (_m, body) =>
+    body.replace(/\\[a-zA-Z]+/g, w => TEX[w] ?? w.slice(1)).replace(/[{}]/g, "").replace(/\^/g, "^").trim());
+}
 function inline(s) {
-  return s.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  return tex(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/==([^=]+)==/g, "<mark>$1</mark>");
 }
 function toast(msg) {
   const t = $("#toast");
@@ -433,6 +441,7 @@ function qMeta(q) {
     el("span", { class: "chip gray" }, q.src + (q.exam ? " · " + q.exam : "")),
     el("span", { class: "chip gray" }, kind),
     q.verified && q.verified.startsWith("AI 풀이") ? el("span", { class: "chip warn" }, q.verified) : null,
+    q.flag ? el("span", { class: "chip warn", title: q.flag }, "정답표 확인 필요") : null,
     n ? el("span", { class: "chip " + (last.correct ? "" : "warn") }, `${n}번 풂 · 지난번 ${last.correct ? "맞음" : "틀림"}`) : el("span", { class: "chip gray" }, "처음"));
 }
 /* 기출은 원본 시험지 조각으로만 낸다 — 옮겨 적은 글은 틀릴 수 있다(㉠→⑦, 빠진 보기) */
@@ -493,6 +502,7 @@ function feedback(q, chosen) {
   box.append(el("div", { class: "result " + (ok ? "ok" : "no") },
     ok ? "맞았어요" : "틀렸어요",
     el("small", {}, `정답 ${CIRCLED[q.answer - 1]}` + (ok ? "" : ` · 고른 답 ${CIRCLED[chosen - 1]}`))));
+  if (q.flag) box.append(el("div", { class: "field confuse" }, el("b", {}, "정답표 확인 필요"), el("div", { html: md(q.flag) })));
   if (!ok && q.notes && q.notes[chosen - 1]) box.append(el("div", { class: "field confuse" }, el("b", {}, "고른 보기는"), el("div", { html: md(q.notes[chosen - 1]) })));
   if (q.why) box.append(el("h3", { class: "sub" }, "해설"), el("div", { html: md(q.why) }));
   else if (q.verified) box.append(el("p", { class: "muted" }, "정답 출처: " + q.verified));
@@ -709,6 +719,7 @@ function setResult(part, start) {
     box.append(el("div", { class: "wrong-item" },
       el("h4", {}, `${no(i)}번 · 정답 ${CIRCLED[it.answer - 1]} · 고른 답 ${CIRCLED[r.chosen - 1]}${r.unsure ? " (?)" : ""}`),
       q.sheet_img ? sheetImg(q) : null,
+      q.flag ? el("div", { class: "field confuse" }, el("b", {}, "정답표 확인 필요"), el("div", { html: md(q.flag) })) : null,
       q.notes && q.notes[orig] ? el("div", { class: "field confuse" }, el("b", {}, "고른 보기는"), el("div", { html: md(q.notes[orig]) })) : null,
       q.why ? el("div", { html: md(q.why) }) : el("p", { class: "muted" }, "정답 출처: " + (q.verified || "")),
       c ? el("div", { class: "row", style: "margin-top:6px" }, el("button", { onclick: () => openCard(c) }, `개념: ${c.lec}강 ${c.name}`)) : null));
