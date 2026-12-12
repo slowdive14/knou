@@ -235,6 +235,31 @@ def test_save_summary_without_duration_unchanged(tmp_path):
     assert "[09:21:00]" in saved          # duration 없으면 교정 안 함
 
 
+def test_save_summary_formats_for_obsidian_and_links_pdf_pages(tmp_path):
+    """칸은 콜아웃, 굵게는 걷고, 강의록은 _강의록/ 에 복사해 교재 쪽을 링크로."""
+    pdf = tmp_path / "src" / "자료구조_3강.pdf"
+    pdf.parent.mkdir()
+    pdf.write_bytes(b"%PDF-1.4 test")
+    md = ("# 자료구조 3강 - 스택\n### 스택\n🎬 [00:05:00] (교재 p.5)\n"
+          "**쉬운 정의**: **스택**은 쌓는 구조.\n")
+    out_dir = tmp_path / "vault"
+    res = save_summary(md, out_dir, "자료구조", 3, "스택", pdf_path=pdf)
+    saved = Path(res["md"]).read_text(encoding="utf-8")
+    assert "> [!info] 쉬운 정의\n> 스택은 쌓는 구조." in saved
+    assert "[[_강의록/자료구조_3강.pdf#page=5|교재 p.5]]" in saved
+    assert (out_dir / "_강의록" / "자료구조_3강.pdf").read_bytes() == pdf.read_bytes()
+    ts = json.loads(Path(res["timestamps"]).read_text(encoding="utf-8"))
+    assert ts["timestamps"][0]["label"] == "(교재 p.5)"
+
+
+def test_save_summary_without_pdf_keeps_page_text(tmp_path):
+    res = save_summary("# t\n### x\n🎬 [00:01:00] (교재 p.5)\n", tmp_path,
+                       "자료구조", 3, "스택", pdf_path=tmp_path / "없음.pdf")
+    saved = Path(res["md"]).read_text(encoding="utf-8")
+    assert "(교재 p.5)" in saved and "[[" not in saved
+    assert not (tmp_path / "_강의록").exists()
+
+
 # ---- 강의 음성이 없는 과목(강의록만) --------------------------------------
 # 실측: 'AI네이티브가되기위한기초소양' 은 LMS 에 MP3 링크(strVidoAudoUrl)가 비어
 # 있어 download 단계가 실패하고 노트가 아예 안 만들어졌다. 음성 없이 요약할 때

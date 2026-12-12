@@ -528,7 +528,8 @@ def _stage_summarize(c: _Ctx, course: str, lec) -> dict:
         split_practice=bool(practice.source_for(course)))
     if not md:
         return {"ok": False, "error": "빈 요약 응답"}
-    save_summary(md, c.summary_dir, course, lec.seq, lec.name, duration=dur)
+    save_summary(md, c.summary_dir, course, lec.seq, lec.name, duration=dur,
+                 pdf_path=pdf if pdf.exists() else None)
     return {"ok": True}
 
 

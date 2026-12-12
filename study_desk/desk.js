@@ -777,8 +777,19 @@ function viewStats(app) {
       el("td", {}, pct(c.filter(x => x.correct).length, c.length)),
       el("td", {}, pct(k.filter(x => x.correct).length, k.length)));
   });
+  // 평균 — 강별 정답률을 강마다 같은 무게로 평균(푼 기록이 있는 강만)
+  const rate = (arr, f) => { const a = arr.filter(f); return a.length ? a.filter(x => x.correct).length / a.length : null; };
+  const meanOf = f => {
+    const v = LECS.map(l => rate(all, x => x.lec === l.lec && f(x))).filter(x => x != null);
+    return v.length ? Math.round(v.reduce((s, x) => s + x, 0) * 100 / v.length) + "%" : "–";
+  };
+  const solvedAll = new Set(all.map(x => x.qid)).size;
+  const avg = el("tr", { class: "avg", title: "강별 정답률의 평균(푼 기록이 있는 강만, 강마다 같은 무게)" },
+    el("td", {}, "평균"), el("td", {}, `${solvedAll}/${QS.length}`),
+    el("td", {}, meanOf(() => true)), el("td", {}, meanOf(x => x.kind !== "code")), el("td", {}, meanOf(x => x.kind === "code")));
   page.append(el("h2", {}, "강별"), el("table", { class: "stats" },
-    el("thead", {}, el("tr", {}, ["강", "푼 문항", "정답률", "개념", "코드"].map(h => el("th", {}, h)))), el("tbody", {}, rows)));
+    el("thead", {}, el("tr", {}, ["강", "푼 문항", "정답률", "개념", "코드"].map(h => el("th", {}, h)))), el("tbody", {}, rows),
+    el("tfoot", {}, avg)));
   const wrongBy = {};
   for (const a of all) if (!a.correct && a.concept) wrongBy[a.concept] = (wrongBy[a.concept] || 0) + 1;
   const repeat = Object.entries(wrongBy).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]);

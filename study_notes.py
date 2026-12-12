@@ -10,6 +10,14 @@
     **직관·비유·예시**: …
     **헷갈리기 쉬운 점**: …
 
+새로 만드는 노트는 칸이 옵시디언 콜아웃이다(note_format.to_obsidian):
+
+    > [!info] 쉬운 정의
+    > …
+
+두 모양을 모두 읽는다. 칸이 아닌 콜아웃(실행 결과·코드 설명…)은 '이름:' 줄과
+내용을 그 밖의 글로 담는다. '[[_강의록/…pdf#page=5|교재 p.5]]' 링크는 글자만 남긴다.
+
 그래서 개념 카드는 AI 없이 노트에서 바로 뽑는다. '## 실습…' 아래는 실습
 (코드와 실행 팁), '## 한눈에 정리' 는 요약, '## 예습 체크리스트' 는 떠올려
 보기 질문이다.
@@ -24,13 +32,21 @@ from pathlib import Path
 FIELDS = (
     ("쉬운 정의", "define"),
     ("왜 필요한가", "why"),
-    ("직관·비유·예시", "analogy"),
+    ("직관·비유", "analogy"),        # '직관·비유·예시' 도 이것으로 시작한다
     ("헷갈리기 쉬운 점", "confuse"),
 )
 # '**쉬운 정의**: …' 또는 '- **쉬운 정의**: …'(강마다 쓴 모양이 다르다)
 _FIELD_RE = re.compile(r"^(?:[-*]\s+)?\*\*("
                        + "|".join(re.escape(k) for k, _ in FIELDS)
                        + r")[^*]*\*\*\s*[:：]?\s*(.*)$")
+# 굵게를 걷어 낸 노트의 목록 속 칸: '    *   쉬운 정의: …'
+_PLAIN_FIELD_RE = re.compile(r"^(?:[-*+]\s+)?("
+                             + "|".join(re.escape(k) for k, _ in FIELDS)
+                             + r")[^:：\n*]{0,20}[:：]\s*(.*)$")
+# '> [!info] 쉬운 정의' (접기 표시 +/- 도 받는다)
+_CALLOUT_RE = re.compile(r"^>\s*\[!([\w-]+)\][+-]?\s*(.*)$")
+_QUOTE_RE = re.compile(r"^>\s?(.*)$")
+_LINK_RE = re.compile(r"(?<!!)\[\[[^\]|]*\|([^\]]+)\]\]")
 _TS_RE = re.compile(r"🎬\s*\[(\d{1,2}:\d{2}:\d{2})\]")
 _IMG_RE = re.compile(r"!\[\[([^\]|]+?)(?:\|[^\]]*)?\]\]")
 _TITLE_RE = re.compile(r"^#\s+(.+?)\s+(\d{1,2})강\s*[-–—:]\s*(.+?)\s*$")
@@ -71,7 +87,8 @@ def _new_item(name: str) -> dict:
 
 def _clean(text: str) -> str:
     # 줄 끝 공백만 지운다 — 빈 줄(문단 경계)은 남겨야 첫 문단을 가를 수 있다
-    return re.sub(r"[ \t]+\n", "\n", str(text or "")).strip()
+    text = _LINK_RE.sub(r"\1", str(text or ""))
+    return re.sub(r"[ \t]+\n", "\n", text).strip()
 
 
 def parse_note(md: str) -> dict:
@@ -95,6 +112,7 @@ def parse_note(md: str) -> dict:
     section = None          # None | "summary" | "checklist"
     in_code = False
     code_buf: list = []
+    quote = False           # 콜아웃 안('> …' 줄)
 
     def close_item():
         nonlocal item, field
@@ -177,6 +195,28 @@ def parse_note(md: str) -> dict:
         if line.strip() in ("---", "***"):
             field = None
             continue
+        co = _CALLOUT_RE.match(line.strip())
+        if co:
+            label = co.group(2).strip().rstrip(":：").strip()
+            field = _field_key(label)
+            quote = True
+            if field:
+                item[field] = ""
+            elif label:
+                item["text"].append(label + ":")
+            continue
+        if quote and line.strip().startswith(">"):
+            # 콜아웃 안 — '> ' 를 떼고 아래의 보통 줄처럼 읽는다(빈 줄은 칸 안의 문단 경계)
+            line = _QUOTE_RE.match(line.strip()).group(1).rstrip()
+            if not line.strip():
+                if field:
+                    item[field] += "\n"
+                else:
+                    item["text"].append("")
+                continue
+        elif quote:
+            quote = False
+            field = None
         ts = _TS_RE.search(line)
         if ts and not item["ts"]:
             item["ts"] = ts.group(1)
@@ -186,7 +226,7 @@ def parse_note(md: str) -> dict:
             if not item["img"]:
                 item["img"] = img.group(1).strip()
             continue
-        fm = _FIELD_RE.match(line.strip())
+        fm = _FIELD_RE.match(line.strip()) or _PLAIN_FIELD_RE.match(line.strip())
         if fm:
             field = _field_key(fm.group(1))
             if field:

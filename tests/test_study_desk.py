@@ -114,6 +114,46 @@ def test_bullet_fields_and_prose_notes_are_read_too():
     assert explain and explain[0]["items"][0]["name"] == "1. 파일과 데이터베이스"
 
 
+def test_callout_notes_read_the_same_as_bold_fields():
+    """새 노트는 칸이 옵시디언 콜아웃이다 — 굵은 칸 노트와 같은 카드가 나와야 한다."""
+    from note_format import to_obsidian
+    before = sn.parse_note(NOTE_FIELDS)
+    after = sn.parse_note(to_obsidian(NOTE_FIELDS, "오픈소스기반데이터분석_7강.pdf"))
+    keys = ("id", "name", "ts", "img", "define", "why", "analogy", "confuse", "code")
+    flat = lambda n: [{k: it[k] for k in keys}                     # noqa: E731
+                      for g in n["groups"] for it in g["items"]]
+    assert flat(after) == flat(before)
+    assert after["summary"] == [s.replace("**", "") for s in before["summary"]]
+
+
+def test_callout_fields_and_page_links_are_read():
+    md = """# 자료구조 3강 - 스택
+
+## 스택
+
+### 스택의 정의
+🎬 [00:05:00] ([[_강의록/자료구조_3강.pdf#page=5|교재 p.5]])
+
+> [!info] 쉬운 정의
+> 한쪽 끝에서만 넣고 빼는 구조입니다.
+>
+> 접시 쌓기를 떠올리면 됩니다.
+
+> [!example]- 직관·비유
+> 접시 더미.
+
+> [!tip] 실행 결과 및 팁
+> * 3 이 나온다
+그 밖의 글 [[_강의록/자료구조_3강.pdf#page=6|교재 p.6]] 참고
+"""
+    card = sn.concepts(sn.parse_note(md))[0]
+    assert card["define"] == "한쪽 끝에서만 넣고 빼는 구조입니다.\n\n접시 쌓기를 떠올리면 됩니다."
+    assert card["analogy"] == "접시 더미."
+    assert "실행 결과 및 팁:\n* 3 이 나온다" in card["text"]
+    assert "그 밖의 글" in card["text"]
+    assert "그 밖의 글 교재 p.6 참고" in card["text"] and "[[" not in card["text"]
+
+
 def _q(**kw):
     q = {"kind": "concept", "ctype": "", "stem": "결측치를 세는 코드는?",
          "code": "", "options": ["a", "b", "c", "d"], "answer": 2,

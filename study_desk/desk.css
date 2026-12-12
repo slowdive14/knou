@@ -307,6 +307,7 @@ table.stats { width: 100%; border-collapse: collapse; font-size: .92rem; }
 table.stats th, table.stats td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right; }
 table.stats th:first-child, table.stats td:first-child { text-align: left; }
 table.stats thead th { color: var(--accent); font-size: .85rem; }
+table.stats tfoot td { font-weight: 800; border-top: 2px solid var(--accent); border-bottom: 0; background: var(--soft); }
 .big { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
 .big div { background: var(--soft); border-radius: 10px; padding: 10px 16px; min-width: 140px; }
 .big b { display: block; font-size: 1.5rem; }

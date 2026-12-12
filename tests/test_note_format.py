@@ -1,0 +1,102 @@
+"""note_format — 예습노트를 옵시디언에서 잘 보이게(콜아웃·굵게 걷기·표 빈 줄·교재 쪽 링크)."""
+from note_format import (drop_emphasis, fields_to_callouts, fix_tables,
+                         link_pages, to_obsidian)
+
+
+def test_fields_become_callouts():
+    md = ("**쉬운 정의**: 스택은 쌓는 구조입니다.\n\n"
+          "- **왜 필요한가 / 어디에 쓰나**: 되돌리기에 씁니다.\n"
+          "- 함수 호출에도 씁니다.\n\n"
+          "**헷갈리기 쉬운 점**: 큐와 다릅니다.")
+    out = fields_to_callouts(md)
+    assert "> [!info] 쉬운 정의\n> 스택은 쌓는 구조입니다." in out
+    assert ("> [!question] 왜 필요한가 / 어디에 쓰나\n> 되돌리기에 씁니다.\n"
+            "> - 함수 호출에도 씁니다.") in out
+    assert "> [!warning] 헷갈리기 쉬운 점\n> 큐와 다릅니다." in out
+
+
+def test_practice_label_lines_become_callouts():
+    md = ("```python\nx = 1\n```\n**실행 결과 및 팁:**\n* 1 이 나옵니다.\n\n"
+          "**코드 포인트:**\n* 들여쓰기\n")
+    out = fields_to_callouts(md)
+    assert "> [!tip] 실행 결과 및 팁\n> * 1 이 나옵니다." in out
+    assert "> [!note] 코드 포인트\n> * 들여쓰기" in out
+
+
+def test_list_items_and_empty_labels_stay():
+    # 목록 속 이름 줄·들여 쓴 칸은 목록이 끊기지 않게 그대로, 내용 없는 이름 줄도 그대로
+    md = ("*   **네 단계**:\n    1. IF\n    2. ID\n"
+          "*   **오즈(Odds)**:\n    *   **쉬운 정의**: 비율입니다.\n\n"
+          "**코드:**\n```python\nx = 1\n```")
+    assert fields_to_callouts(md) == md
+
+
+def test_callout_body_is_dedented():
+    # 상자 안에서 4칸 들여 쓴 줄은 코드 블록으로 보인다
+    out = fields_to_callouts("**직관·비유·예시**:\n    1. 접시\n    2. 쌓기")
+    assert out.splitlines()[1:3] == ["> 1. 접시", "> 2. 쌓기"]
+
+
+def test_code_blocks_untouched():
+    md = "```python\n**쉬운 정의**: 코드 안\nprint(2**3)\n```"
+    assert to_obsidian(md, "a.pdf") == md
+
+
+def test_drop_emphasis_keeps_code_and_math():
+    md = "**스택(Stack)**이라는 *특별한* 공간, `a**b` 와 $2*3*4$, 2 * 3 * 4"
+    assert drop_emphasis(md) == "스택(Stack)이라는 특별한 공간, `a**b` 와 $2*3*4$, 2 * 3 * 4"
+
+
+def test_drop_emphasis_keeps_list_markers():
+    assert drop_emphasis("*   **결측치**: 빈 칸") == "*   결측치: 빈 칸"
+
+
+def test_fix_tables_adds_blank_lines():
+    md = "주요 문법:\n| 문법 | 설명 |\n|---|---|\n| a | b |\n다음 글"
+    assert fix_tables(md) == "주요 문법:\n\n| 문법 | 설명 |\n|---|---|\n| a | b |\n\n다음 글"
+
+
+def test_fix_tables_pulls_list_tables_left():
+    # 목록 아래 들여 쓴 표는 옵시디언이 글자로 보여 준다(실측)
+    md = "*   2x2 분할표:\n    | | 환자군 |\n    |---|---|\n    | 노출군 | d |\n*   다음"
+    assert fix_tables(md) == ("*   2x2 분할표:\n\n| | 환자군 |\n|---|---|\n"
+                              "| 노출군 | d |\n\n*   다음")
+
+
+def test_fix_tables_leaves_callout_tables():
+    md = "> [!note] 주요 문법\n> | a | b |\n> |---|---|\n> | 1 | 2 |"
+    assert fix_tables(md) == md
+
+
+def test_link_pages_variants():
+    out = link_pages("🎬 [00:05:00] (교재 p.5)\n교재 p.15 그림 (교재 p.34-35) (교재 p. 7 좌측)",
+                     "자료구조_3강.pdf")
+    assert "([[_강의록/자료구조_3강.pdf#page=5|교재 p.5]])" in out
+    assert "[[_강의록/자료구조_3강.pdf#page=15|교재 p.15]] 그림" in out
+    assert "[[_강의록/자료구조_3강.pdf#page=34|교재 p.34-35]]" in out
+    assert "[[_강의록/자료구조_3강.pdf#page=7|교재 p. 7]] 좌측" in out
+
+
+def test_link_pages_skips_headings_code_and_existing_links():
+    md = ("### 스택 (교재 p.5)\n`교재 p.5`\n"
+          "[[_강의록/a.pdf#page=5|교재 p.5]]\n```\n교재 p.5\n```")
+    assert link_pages(md, "a.pdf") == md
+
+
+def test_link_pages_escapes_bar_in_tables():
+    out = link_pages("| 스택 | 교재 p.5 |", "a.pdf")
+    assert out == "| 스택 | [[_강의록/a.pdf#page=5\\|교재 p.5]] |"
+
+
+def test_link_pages_without_pdf_is_noop():
+    assert link_pages("(교재 p.5)", "") == "(교재 p.5)"
+
+
+def test_to_obsidian_whole_note():
+    md = ("### 스택\n🎬 [00:05:00] (교재 p.5)\n**쉬운 정의**: **스택**은 쌓는 구조.\n"
+          "**주요 문법**:\n| 문법 | 설명 |\n|---|---|\n| push | 넣기 |\n")
+    out = to_obsidian(md, "자료구조_3강.pdf")
+    assert "**" not in out
+    assert "> [!info] 쉬운 정의\n> 스택은 쌓는 구조." in out
+    assert "> [!note] 주요 문법\n> | 문법 | 설명 |" in out
+    assert "#page=5|교재 p.5]]" in out

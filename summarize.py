@@ -196,6 +196,8 @@ def extract_timestamps(markdown: str) -> list[dict]:
             continue
         seen.add(sec)
         label = _TS_RE.sub("", line)
+        # '[[_강의록/…pdf#page=5|교재 p.5]]' → '교재 p.5'
+        label = re.sub(r"\[\[[^\]|]*\|([^\]]+)\]\]", r"\1", label)
         label = _LABEL_DROP.sub("", label)
         label = _LABEL_STRIP.sub("", label)
         label = re.sub(r"\s{2,}", " ", label).strip()
@@ -231,7 +233,8 @@ def practice_rules(duration=None, notebook: bool = False,
         "   - 이 단계에서 하는 일 한두 줄\n"
         "   - 강사가 작성한 **완성 코드**(```python 블록). 보이지도 들리지도 않는 "
         "부분은 지어내지 말고 `# (확인 필요)` 주석으로 남긴다\n"
-        "   - 화면이나 음성에 나온 **실행 결과**와 코드에서 눈여겨볼 점\n"
+        "   - 화면이나 음성에 나온 **실행 결과**와 코드에서 눈여겨볼 점"
+        "(`**실행 결과**:`·`**눈여겨볼 점**:` 처럼 이름을 앞에 두고 쓴다)\n"
         "   실습 단계도 `## 한눈에 정리`·`## 예습 체크리스트`에 반영하라.\n"
         "   ⚠️ API 인증키·토큰·비밀번호는 화면에 보여도 **옮기지 말고** "
         "`'[발급받은 인증키]'` 로 적어라.")
@@ -307,6 +310,9 @@ def build_practice_prompt(subject: str, seq: int, name: str, duration=None,
         "   - 이 단계에서 하는 일 한두 줄",
         "   - 강사가 작성한 **완성 코드**(```python 블록)",
         "   - 화면이나 음성에 나온 **실행 결과**, 코드에서 눈여겨볼 점·헷갈리기 쉬운 점",
+        "   이 칸들은 `**실행 결과**:`·`**눈여겨볼 점**:`·`**헷갈리기 쉬운 점**:` 처럼 "
+        "이름을 앞에 두고 쓴다(저장할 때 옵시디언 콜아웃 상자가 된다). 그 밖의 본문에는 "
+        "굵게·기울임 강조를 쓰지 마라.",
         "3. 보이지도 들리지도 않는 부분은 지어내지 말고 `# (확인 필요)` 주석으로 남긴다.",
         "4. ⚠️ API 인증키·토큰·비밀번호는 화면에 보여도 **옮기지 말고** "
         "`'[발급받은 인증키]'` 로 적어라.",
@@ -427,11 +433,14 @@ def _base_prompt(subject: str, seq: int, name: str) -> str:
    (`###` 제목 줄과 같은 줄에 쓰지 말 것). 가능하면 강의록 **추정 페이지**를 `(교재 p.N)`로 덧붙인다.
 4. 타임스탬프는 음성 기준 근사치여도 되나 형식은 반드시 `[HH:MM:SS]`(시:분:초)로 통일하라.
 5. 수식·기호는 KaTeX 인라인(`$...$`), 절차·알고리즘은 번호 목록, 비교는 표를 적절히 활용.
+   표는 앞뒤에 빈 줄을 하나씩 둔다(바로 위 줄에 글이 붙어 있으면 옵시디언이 표로 그리지 않는다).
 6. 끝에 `## 한눈에 정리`로 이 강의의 핵심을 5~8개 bullet로 복습용 정리하고,
    이어서 `## 예습 체크리스트`로 "강의를 보면 이걸 설명할 수 있어야 한다" 식 점검 질문 3~5개를 둔다.
 7. 따옴표 사용을 절제하라. 일반 용어·개념어(예: 시스템 장애, 트랜잭션, 데이터베이스)에는
-   작은따옴표('')를 두르지 말고 그냥 쓴다. 강조가 필요하면 **굵게**로 표시하고,
-   작은따옴표는 꼭 필요한 경우(코드·명령어 식별자, 글자 그대로의 인용)에만 제한적으로 쓴다.
+   작은따옴표('')를 두르지 말고 그냥 쓴다. 작은따옴표는 꼭 필요한 경우(코드·명령어 식별자,
+   글자 그대로의 인용)에만 제한적으로 쓴다. 본문에 굵게(`**`)·기울임(`*`) 강조는 쓰지 마라
+   (2번 항목의 칸 이름만 예외 — 저장할 때 옵시디언 콜아웃 상자로 바뀐다). 꼭 짚어야 할
+   주의점은 2번의 헷갈리기 쉬운 점 칸에 담는다.
 8. 사족/머리말 없이 **마크다운 본문만** 출력하라(코드펜스로 감싸지 말 것)."""
 
 
@@ -463,9 +472,11 @@ def _build_prompt_no_audio(subject: str, seq: int, name: str) -> str:
 4. 강의록이 슬라이드라 설명이 짧으면, 슬라이드에 적힌 항목을 **풀어서** 설명하되
    근거 없는 사실·수치·인용은 만들지 마라.
 5. 수식·기호는 KaTeX 인라인(`$...$`), 절차·알고리즘은 번호 목록, 비교는 표를 적절히 활용.
+   표는 앞뒤에 빈 줄을 하나씩 둔다(바로 위 줄에 글이 붙어 있으면 옵시디언이 표로 그리지 않는다).
 6. 끝에 `## 한눈에 정리`로 이 강의의 핵심을 5~8개 bullet로 복습용 정리하고,
    이어서 `## 예습 체크리스트`로 "강의를 보면 이걸 설명할 수 있어야 한다" 식 점검 질문 3~5개를 둔다.
-7. 따옴표 사용을 절제하라. 강조가 필요하면 **굵게**로 표시한다.
+7. 따옴표 사용을 절제하라. 본문에 굵게(`**`)·기울임(`*`) 강조는 쓰지 마라(2번 항목의 칸
+   이름만 예외 — 저장할 때 옵시디언 콜아웃 상자로 바뀐다).
 8. 사족/머리말 없이 **마크다운 본문만** 출력하라(코드펜스로 감싸지 말 것)."""
 
 
@@ -1055,15 +1066,41 @@ def mask_secrets(markdown: str) -> str:
     return _SECRET_RE.sub(_sub, str(markdown or ""))
 
 
-def save_summary(markdown: str, out_dir, subject, seq, name, duration=None) -> dict:
+def copy_lecture_pdf(pdf_path, out_dir) -> str:
+    """강의록 PDF 를 노트 폴더의 _강의록/ 에 복사하고 파일명을 돌려준다.
+
+    노트의 '교재 p.N' 을 그 쪽을 여는 링크로 만들려면 PDF 가 볼트 안에 있어야
+    한다. 이미 같은 크기로 있으면 다시 복사하지 않는다. 못 하면 "".
+    """
+    import shutil
+    from note_format import PDF_DIR
+    try:
+        src = Path(pdf_path) if pdf_path else None
+        if not src or not src.is_file() or src.stat().st_size == 0:
+            return ""
+        dst = Path(out_dir) / PDF_DIR / src.name
+        if not (dst.is_file() and dst.stat().st_size == src.stat().st_size):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        return src.name
+    except OSError:
+        return ""
+
+
+def save_summary(markdown: str, out_dir, subject, seq, name, duration=None,
+                 pdf_path=None) -> dict:
     """요약 .md + 타임스탬프 사이드카 .timestamps.json 저장. 경로 dict 반환.
 
     duration(매체 길이, 초)을 주면 Gemini 의 'MM:SS:00' 오형식 마커를 미리 교정해
     저장한다(노트 본문·timestamps.json 모두 올바른 시각으로 통일).
     화면에서 옮겨 온 인증키·토큰 값은 가리고(mask_secrets), 겹친 제목 기호는
     바로잡는다(tidy_headings).
+    옵시디언에서 잘 보이게 다듬는다(note_format.to_obsidian): 칸 이름은 콜아웃,
+    굵게·기울임은 걷고, 표 앞뒤 빈 줄. pdf_path(강의록)를 주면 _강의록/ 에
+    복사하고 '교재 p.N' 을 그 쪽을 여는 링크로 바꾼다.
     """
     from note_embed import write_note
+    from note_format import to_obsidian
     if not str(markdown or "").strip():
         # 빈 응답으로 멀쩡한 노트를 덮으면 되돌릴 수 없다
         raise ValueError("빈 노트는 저장하지 않습니다")
@@ -1071,6 +1108,7 @@ def save_summary(markdown: str, out_dir, subject, seq, name, duration=None) -> d
     out_dir.mkdir(parents=True, exist_ok=True)
     markdown = tidy_headings(mask_secrets(
         normalize_markdown_timestamps(markdown, duration)))
+    markdown = to_obsidian(markdown, copy_lecture_pdf(pdf_path, out_dir))
     md_path = out_dir / note_filename(subject, seq, name)
     # write_note 가 이미지 임베드 폭을 맞춰 준다 — Gemini 응답에 임베드가
     # 섞여 들어와도 폭이 빠지지 않게 하는 것이 여기 있는 이유다.
