@@ -338,3 +338,5 @@ table.stats tfoot td { font-weight: 800; border-top: 2px solid var(--accent); bo
 /* 그림 보기 */
 .opt-img { display: block; max-width: min(100%, 420px); max-height: 220px; margin: 6px 0 2px; background: #fff; border-radius: 6px; }
 .opt .opt-img { grid-column: 2; }
+.options.pics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.options.pics .opt-img { max-height: 170px; }

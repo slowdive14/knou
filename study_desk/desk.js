@@ -506,7 +506,8 @@ function drawQuestion(left, right, q) {
   const unsureBox = el("input", { type: "checkbox", id: "unsure" });
   if (shown) unsureBox.checked = shown.unsure;
   const nums = !!q.sheet_img;          // 보기는 그림 안에 있다 — 번호만 고른다
-  const opts = el("div", { class: "options" + (nums ? " nums" : "") });
+  const pics = !nums && (q.opt_imgs || []).some(Boolean);   // 그림 보기는 2×2 로
+  const opts = el("div", { class: "options" + (nums ? " nums" : "") + (pics ? " pics" : "") });
   q.options.forEach((text, i) => {
     const n = i + 1;
     const cls = ["opt"];
