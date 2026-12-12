@@ -227,10 +227,32 @@ function go(view, opts = {}) {
   saveUI();
   render();
 }
+/* 세트 화면은 떠날 때 통째로 보관했다가 돌아오면 그대로 붙인다 — 세트에서 '개념:'
+   으로 갔다가 세트 탭을 다시 누르면 새로 그려져 맨 위 문제로 돌아갔다(사용자 불편).
+   보던 자리(스크롤)와 입력하던 답이 그대로 남는다. 다른 세트가 되면 버린다. */
+let setKept = null;          // { node, set, scrolls }
+let shownView = null;
 function render() {
   for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.view === ui.view));
   const app = $("#app");
+  const leaving = shownView !== ui.view;
+  if (leaving && shownView === "set" && currentSet && app.firstElementChild) {
+    const node = app.firstElementChild;
+    setKept = { node, set: currentSet, scrolls: [...node.querySelectorAll(".scroll")].map(n => n.scrollTop) };
+  }
   app.replaceChildren();
+  shownView = ui.view;
+  if (ui.view === "set") {
+    const kept = setKept;
+    setKept = null;
+    if (leaving && kept && kept.set === currentSet) {
+      app.append(kept.node);
+      // 문서에서 떼었다 붙이면 스크롤이 0 이 되므로 기억해 둔 자리로 되돌린다
+      const panes = kept.node.querySelectorAll(".scroll");
+      kept.scrolls.forEach((top, i) => { if (panes[i]) panes[i].scrollTop = top; });
+      return;
+    }
+  }
   ({ concept: viewConcept, practice: viewPractice, set: viewSet, review: viewReview, stats: viewStats })[ui.view](app);
 }
 
