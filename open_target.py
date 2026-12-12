@@ -7,6 +7,7 @@
 
 순수 로직(단위테스트):
   - obsidian_uri(path)     : 절대경로 → obsidian://open?path=…(퍼센트 인코딩)
+  - obsidian_heading_uri(path, heading) : 그 노트의 소제목으로 바로 가는 링크
   - is_note(path)          : 옵시디언으로 보낼 파일인가(.md/.markdown)
   - target_for(path)       : "obsidian" | "external"
 
@@ -39,6 +40,18 @@ def obsidian_uri(path) -> str:
     """
     p = str(Path(path))
     return "obsidian://open?path=" + quote(p, safe="")
+
+
+def obsidian_heading_uri(path, heading: str) -> str:
+    """노트의 소제목으로 바로 가는 링크 — `obsidian://open?path=<경로>%23<소제목>`.
+
+    공식 문서는 'Note%23Heading' 으로 소제목에 간다고만 적었다. path 뒤에 붙여
+    실제 옵시디언에서 7강 'IQR…'·'7-7 날짜…', 12강 '분석 대상: …'(콜론 포함)
+    소제목으로 이동하는 것을 확인했다(2026-12-12).
+    """
+    base = obsidian_uri(path)
+    h = str(heading or "").strip()
+    return base + quote("#" + h, safe="") if h else base
 
 
 def target_for(path) -> str:

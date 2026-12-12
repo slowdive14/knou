@@ -24,6 +24,7 @@ except Exception:
 
 import flet as ft  # noqa: E402
 
+from app.views.desk_view import build_desk_view  # noqa: E402
 from app.views.plan_view import build_plan_view  # noqa: E402
 from app.views.quiz_view import build_quiz_view  # noqa: E402
 from app.views.run_view import build_run_view  # noqa: E402
@@ -68,13 +69,14 @@ NAV = [
     ("현황", ft.Icons.DASHBOARD_OUTLINED),
     ("진도", ft.Icons.TRENDING_UP),
     ("퀴즈", ft.Icons.QUIZ),
+    ("데스크", ft.Icons.MENU_BOOK),
     ("예약", ft.Icons.SCHEDULE),
     ("도구", ft.Icons.BUILD_OUTLINED),
     ("설정", ft.Icons.SETTINGS),
 ]
 # 네비 인덱스 — 코드에서 이름으로 부르기 위해
-(NAV_HOME, NAV_RUN, NAV_STATUS, NAV_PLAN, NAV_QUIZ, NAV_SCHEDULE,
- NAV_TOOLS, NAV_SETTINGS) = range(8)
+(NAV_HOME, NAV_RUN, NAV_STATUS, NAV_PLAN, NAV_QUIZ, NAV_DESK, NAV_SCHEDULE,
+ NAV_TOOLS, NAV_SETTINGS) = range(9)
 
 
 def _placeholder(title: str, note: str) -> ft.Control:
@@ -103,6 +105,8 @@ def _build_view(index: int, page: ft.Page, go=None, quiz_start=None,
         return build_plan_view(page)
     if index == NAV_QUIZ:
         return build_quiz_view(page, initial=quiz_start)
+    if index == NAV_DESK:
+        return build_desk_view(page)
     if index == 0:
         return _placeholder(
             "홈",
@@ -112,6 +116,7 @@ def _build_view(index: int, page: ft.Page, go=None, quiz_start=None,
             "(노트는 옵시디언, 강의록은 앱 안에서 열림)\n"
             "· 진도: 목표일까지 남은 강의와 하루치 (들은 강을 눌러 표시)\n"
             "· 퀴즈: 모아둔 돌발퀴즈·형성평가 문항 풀어보기\n"
+            "· 데스크: 과목을 골라 개념 카드·연습·세트·복습 페이지를 브라우저로 열기\n"
             "· 예약: 정해진 시각에 자동 실행\n"
             "· 도구: 가끔 돌리는 일(기출 확인·그림 붙이기·카톡 인증 불러오기 등)"
             "을 설명 보고 눌러서 실행\n"

@@ -241,5 +241,6 @@ def load_course_notes(notes_dir, course: str) -> list:
             continue
         note["lec"] = note.get("lec") or lec
         note["file"] = p.name
+        note["path"] = str(p)
         out.append(note)
     return out

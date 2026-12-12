@@ -105,3 +105,13 @@ def test_open_path_can_skip_obsidian(tmp_path, monkeypatch):
     monkeypatch.setattr(open_target, "_start", lambda t: seen.append(t))
     r = open_path(p, prefer_obsidian=False)
     assert r["how"] == "external" and seen == [str(p)]
+
+
+def test_heading_link_appends_an_encoded_heading():
+    """소제목 링크는 path 뒤에 %23소제목 — 실제 옵시디언에서 이동을 확인한 형식."""
+    import open_target as ot
+    p = r"G:\vault\노트 7강.md"
+    uri = ot.obsidian_heading_uri(p, "분석 대상: 서울시 (따릉이)")
+    assert uri.startswith(ot.obsidian_uri(p) + "%23")
+    assert "%3A" in uri and "%20" in uri and "#" not in uri
+    assert ot.obsidian_heading_uri(p, "") == ot.obsidian_uri(p)

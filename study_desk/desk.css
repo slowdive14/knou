@@ -224,6 +224,9 @@ details.card[open] > summary::before { content: "－"; }
 .runbox { margin: 4px 0 10px; }
 .runbox .out { white-space: pre-wrap; background: var(--paper); border-style: dashed; }
 .run-out { margin-top: 6px; }
+.note-link { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--accent); text-decoration: none; font-size: .92rem; background: var(--paper); }
+.note-link::before { content: "↗"; margin-right: 6px; }
+.note-link:hover { border-color: var(--accent); }
 .run-fig { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; background: #fff; }
 .run-why { font-size: .85rem; margin: 2px 0 8px; }
 .checklist { margin: 0; padding-left: 22px; }

@@ -96,15 +96,23 @@ def from_bank(q: dict, lec: int, src: str, cards: list, n: int) -> dict:
 
 
 def lecture_view(note: dict, gen: dict) -> dict:
+    from open_target import obsidian_heading_uri, obsidian_uri
+
+    path = note.get("path") or ""
     groups = []
     for g in note.get("groups") or []:
+        items = []
+        for it in g["items"]:
+            item = {k: it.get(k) for k in (
+                "id", "name", "ts", "img", "define", "why", "analogy",
+                "confuse", "code", "text")}
+            # 카드마다 노트의 그 소제목으로 바로 가는 링크
+            item["uri"] = obsidian_heading_uri(path, it["name"]) if path else ""
+            items.append(item)
         groups.append({"name": g["name"], "practice": bool(g.get("practice")),
-                       "explain": bool(g.get("explain")),
-                       "items": [{k: it.get(k) for k in (
-                           "id", "name", "ts", "img", "define", "why",
-                           "analogy", "confuse", "code", "text")}
-                           for it in g["items"]]})
+                       "explain": bool(g.get("explain")), "items": items})
     return {"lec": note["lec"], "title": note.get("title") or "",
+            "note_uri": obsidian_uri(path) if path else "",
             "summary": note.get("summary") or [],
             "checklist": note.get("checklist") or [],
             "groups": groups, "pairs": (gen or {}).get("pairs") or []}

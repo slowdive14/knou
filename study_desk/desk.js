@@ -232,7 +232,8 @@ function fillLecture(body, l) {
     el("p", {}, `개념 ${concepts.filter(isConceptCard).length}개 · 실습 ${practice.length}개 · 문항 ${nq}개`)),
     el("div", { class: "row no-print", style: "margin-top:8px" },
       el("button", { class: "primary", onclick: () => startPractice({ lec: l.lec }) }, `이 강 문제 풀기 (${nq})`),
-      el("button", { onclick: () => go("set", { setLecs: [l.lec] }) }, "이 강으로 세트 만들기")));
+      el("button", { onclick: () => go("set", { setLecs: [l.lec] }) }, "이 강으로 세트 만들기"),
+      noteLink(l.lec, "옵시디언에서 노트 열기")));
   if (l.summary.length) {
     body.append(el("section", { class: "block" }, el("h2", {}, "한눈에 정리"),
       el("ul", { class: "summary" }, l.summary.map(s => el("li", { html: inline(esc(s)) })))));
@@ -257,6 +258,23 @@ function fillLecture(body, l) {
     body.append(el("section", { class: "block" }, el("h2", {}, "떠올려 보기", el("span", { class: "count" }, "보지 말고 소리 내어 답해 보세요")),
       el("ol", { class: "checklist" }, l.checklist.map(s => el("li", { html: inline(esc(s)) })))));
   }
+}
+/* 옵시디언 노트 링크 — 카드는 노트의 그 소제목으로 바로 간다(path 뒤 %23소제목) */
+function noteLink(lec, label, heading) {
+  const l = LEC[lec];
+  if (!l || !l.note_uri) return null;
+  const card = heading ? Object.values(CARDS).find(c => c.lec === lec && c.name === heading) : null;
+  const href = card && card.uri ? card.uri : l.note_uri;
+  return el("a", { class: "note-link no-print", href, onclick: card && card.uri ? e => jumpTwice(e, href) : null,
+    title: card ? `옵시디언에서 ${l.lec}강 노트의 '${heading}' 소제목을 엽니다` : `옵시디언에서 ${l.lec}강 노트를 엽니다` }, label);
+}
+/* 그림이 많은 긴 노트를 처음 열면 옵시디언이 아직 그리지 않은 부분의 높이를 어림해
+   소제목보다 조금 위·아래에 멈춘다(5강 '2. CSV와 JSON' 에서 확인). 노트가 그려진 뒤
+   같은 링크를 한 번 더 보내면 정확히 그 소제목에 선다. */
+function jumpTwice(e, href) {
+  e.preventDefault();
+  window.location.href = href;
+  setTimeout(() => { window.location.href = href; }, 1500);
 }
 function pairTable(p) {
   const cols = p.cols || [];
@@ -302,10 +320,13 @@ function cardView(c, { practice = false, open = false, marks = !practice } = {})
     }, name)));
     const qn = (QS_BY_CARD[c.id] || []).length;
     body.append(el("div", { class: "card-foot no-print" }, seg,
-      qn ? el("button", { onclick: () => startPractice({ ids: QS_BY_CARD[c.id] }) }, `이 개념 문제 풀기 (${qn})`) : null));
+      qn ? el("button", { onclick: () => startPractice({ ids: QS_BY_CARD[c.id] }) }, `이 개념 문제 풀기 (${qn})`) : null,
+      noteLink(c.lec, "옵시디언 노트 열기", c.name)));
   } else {
     const qn = (QS_BY_CARD[c.id] || []).length;
-    if (qn) body.append(el("div", { class: "card-foot no-print" }, el("button", { onclick: () => startPractice({ ids: QS_BY_CARD[c.id] }) }, `관련 문제 풀기 (${qn})`)));
+    body.append(el("div", { class: "card-foot no-print" },
+      qn ? el("button", { onclick: () => startPractice({ ids: QS_BY_CARD[c.id] }) }, `관련 문제 풀기 (${qn})`) : null,
+      noteLink(c.lec, "옵시디언 노트 열기", c.name)));
   }
   d.append(body);
   return d;
@@ -455,7 +476,8 @@ function feedback(q, chosen) {
       c.define ? el("div", { html: md(c.define) }) : null,
       c.confuse ? el("div", { class: "field confuse" }, el("b", {}, "헷갈리기 쉬운 점"), el("div", { html: md(c.confuse) })) : null,
       el("div", { class: "row", style: "margin-top:8px" },
-        el("button", { onclick: () => openCard(c) }, "개념 화면에서 보기"))));
+        el("button", { onclick: () => openCard(c) }, "개념 화면에서 보기"),
+        noteLink(c.lec, "옵시디언 노트 열기", c.name))));
   }
   if (q.verified && !q.verified.startsWith("AI 풀이")) box.append(el("p", { class: "muted", style: "font-size:.82rem;margin-top:14px" }, "검증: " + q.verified));
   return box;
