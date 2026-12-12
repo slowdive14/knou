@@ -346,3 +346,18 @@ table.stats tfoot td { font-weight: 800; border-top: 2px solid var(--accent); bo
 .fix-box p { margin: 4px 0 8px; }
 .fix-box button { min-width: 2.6em; font-size: 1.05rem; }
 .fix-box button.current { border-color: var(--good); color: var(--good); opacity: 1; }
+
+/* 기록 탭: 틀린 개념 펼치기 */
+ul.repeat li { margin: 4px 0; }
+ul.repeat .toggle { margin-left: 4px; padding: 2px 10px; font-size: .9rem; }
+.wrong-list { margin: 8px 0 14px; display: grid; gap: 8px; }
+.wrong-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.wrong-row .wr-head { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.wrong-row .wr-title { overflow: hidden; text-overflow: ellipsis; }
+.wrong-row .muted { grid-column: 1; font-size: .88rem; }
+.wrong-row button { grid-column: 2; grid-row: 1 / span 3; }
+.wrong-list > button.primary { justify-self: start; }
+.wrong-row .q-img.thumb { grid-column: 1; max-height: 120px; width: auto; max-width: 100%; justify-self: start; cursor: zoom-in; margin: 4px 0; }
+.wrong-row .q-img.thumb.big { max-height: none; width: auto; max-width: 100%; cursor: zoom-out; }
+.wrong-row button { align-self: start; }

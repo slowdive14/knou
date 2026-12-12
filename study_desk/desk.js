@@ -828,6 +828,29 @@ function setResult(part, start) {
   return box;
 }
 
+/* 기록 탭 '반복해서 틀린 개념' 을 펼쳤을 때 문제 한 줄 */
+const statsOpen = new Set();          // 펼쳐 둔 개념(다시 그려도 펼친 채로)
+function wrongRow(qid, all) {
+  const q = Q[qid];
+  const mine = all.filter(a => a.qid === qid);
+  const wrong = mine.filter(a => !a.correct);
+  const last = mine[mine.length - 1];
+  const opt = n => !n ? "?" : q.sheet_img ? CIRCLED[n - 1] : `${CIRCLED[n - 1]} ${q.options[n - 1] ?? ""}`;
+  const title = qTitle(q);
+  // 기출은 번호만으로는 무슨 문제인지 모른다 — 원본 시험지 조각을 작게(누르면 크게)
+  const thumb = q.sheet_img ? sheetImg(q) : null;
+  if (thumb) thumb.classList.add("thumb");
+  return el("div", { class: "wrong-row" },
+    el("div", { class: "wr-head" },
+      el("span", { class: "chip gray" }, q.src),
+      el("span", { class: "wr-title", title }, title.length > 110 ? title.slice(0, 110) + "…" : title)),
+    thumb,
+    el("div", { class: "muted" },
+      `틀림 ${wrong.length}번 · 마지막에 고른 답 ${opt(wrong.length ? wrong[wrong.length - 1].chosen : 0)} · 정답 ${opt(q.answer)}`
+      + (last && last.correct ? " · 그 뒤에 맞힘" : "")),
+    el("button", { onclick: () => startPractice({ ids: [qid] }) }, "풀어 보기"));
+}
+
 /* ───────── 복습 ───────── */
 function viewReview(app) {
   const now = Date.now();
@@ -896,9 +919,23 @@ function viewStats(app) {
   const repeat = Object.entries(wrongBy).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]);
   page.append(el("h2", {}, "반복해서 틀린 개념"));
   if (!repeat.length) page.append(el("p", { class: "muted" }, "아직 없습니다."));
-  else page.append(el("ul", {}, repeat.map(([id, n]) => {
+  else page.append(el("ul", { class: "repeat" }, repeat.map(([id, n]) => {
     const c = CARDS[id];
-    return el("li", {}, el("button", { onclick: () => openCard(c) }, `${c.lec}강 ${c.name}`), ` — ${n}번 틀림`);
+    // 그 개념에서 틀린 문제 — 펼치면 바로 보이고, 그 자리에서 다시 풀 수 있다
+    const qids = [...new Set(all.filter(a => a.concept === id && !a.correct).map(a => a.qid))].filter(qid => Q[qid]);
+    const list = el("div", { class: "wrong-list", hidden: !statsOpen.has(id) },
+      qids.map(qid => wrongRow(qid, all)),
+      qids.length > 1 ? el("button", { class: "primary", onclick: () => startPractice({ ids: qids }) }, `이 문제들 다시 풀기 (${qids.length})`) : null);
+    const label = () => `틀린 문제 ${qids.length}개 ${list.hidden ? "▾" : "▴"}`;
+    const tg = el("button", { class: "toggle", "aria-expanded": String(!list.hidden), onclick: () => {
+      list.hidden = !list.hidden;
+      if (list.hidden) statsOpen.delete(id); else statsOpen.add(id);
+      tg.textContent = label();
+      tg.setAttribute("aria-expanded", String(!list.hidden));
+    } }, "");
+    tg.textContent = label();
+    return el("li", {}, el("button", { onclick: () => openCard(c) }, `${c.lec}강 ${c.name}`), ` — ${n}번 틀림 `,
+      qids.length ? tg : null, list);
   })));
   const rounds = {};
   for (const a of all) if (a.round && a.round !== "연습") (rounds[a.round] ||= []).push(a);
