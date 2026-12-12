@@ -68,7 +68,7 @@ def link_concept(text: str, cards: list, min_score: int = 2) -> str:
 
 def clean_stem(text) -> str:
     """형성평가 발문 앞의 'Q1 1.' 같은 번호를 걷어 낸다."""
-    return re.sub(r"^\s*Q\d+\s*\d+\.\s*", "", str(text or "")).strip()
+    return re.sub(r"^\s*Q\d+\s*(?:\d+\.\s*)?", "", str(text or "")).strip()
 
 
 def from_bank(q: dict, lec: int, src: str, cards: list, n: int) -> dict:
@@ -86,14 +86,32 @@ def from_bank(q: dict, lec: int, src: str, cards: list, n: int) -> dict:
         "stem": stem, "code": code,
         "intro": str(q.get("intro") or ""),
         "intro_img": str(q.get("intro_image") or ""),
+        # 기출은 원본 시험지 조각이 있으면 늘 그것으로 낸다(옮겨 적은 글은 검색·연결용).
+        # 형성평가는 원본 그림으로 내기로 한 문항만.
         "sheet_img": str(q.get("sheet_image") or "")
-                     if str(q.get("trust") or "") == "image" else "",
+                     if exam or str(q.get("trust") or "") == "image" else "",
         "options": opts, "answer": int(q.get("answer_no") or 0),
         "why": str(q.get("explanation") or ""), "notes": [],
         "verified": "AI 풀이 답(공식 정답 아님)" if ai else
                     ("학교 정답표" if exam else "학교 정답"),
     }
     return out
+
+
+def exam_label(bank: dict) -> str:
+    """'2019학년도 2학기 기말시험' → '2019-2 기말'."""
+    ex = bank.get("exam") or {}
+    kind = str(ex.get("kind") or bank.get("name") or "")
+    kind = kind.replace("시험", "").replace("출석수업대체", "출석대체").strip()
+    if ex.get("year") and ex.get("term"):
+        return f"{ex['year']}-{ex['term']} {kind}".strip()
+    return str(bank.get("name") or "")
+
+
+def sheet_no(q: dict) -> int:
+    """시험지의 문항 번호(qid '2019-2-50' → 50)."""
+    m = re.search(r"(\d{1,3})\s*$", str(q.get("qid") or ""))
+    return int(m.group(1)) if m else 0
 
 
 def lecture_view(note: dict, gen: dict) -> dict:
@@ -108,7 +126,8 @@ def lecture_view(note: dict, gen: dict) -> dict:
                 "id", "name", "ts", "img", "define", "why", "analogy",
                 "confuse", "code", "text")}
             # 카드마다 노트의 그 소제목으로 바로 가는 링크
-            item["uri"] = obsidian_heading_uri(path, it["name"]) if path else ""
+            own = it.get("path") or path      # 영상이 둘인 강은 카드마다 노트가 다르다
+            item["uri"] = obsidian_heading_uri(own, it["name"]) if own else ""
             items.append(item)
         groups.append({"name": g["name"], "practice": bool(g.get("practice")),
                        "explain": bool(g.get("explain")), "items": items})
@@ -358,7 +377,8 @@ def collect(cfg, course: str) -> dict:
             lec = int(q.get("lecture") or 0)
             cards = [c for c in all_cards if c["id"].startswith(f"L{lec:02d}-")]
             item = from_bank(q, lec, "기출", cards or all_cards, 0)
-            item["exam"] = str(bank.get("name") or "")
+            item["exam"] = exam_label(bank)
+            item["no"] = sheet_no(q)
             questions.append(item)
     return {"course": course, "built": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "lectures": lectures, "questions": questions}

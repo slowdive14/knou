@@ -361,3 +361,24 @@ def test_korean_output_is_not_garbled():
         pytest.skip("pandas 가 있는 파이썬이 없다")
     r = sr.run_code("print('김철수', 90)")
     assert r["ok"] and r["out"].strip() == "김철수 90"
+
+
+def test_two_notes_of_one_lecture_become_one(tmp_path):
+    """자료구조는 한 강에 영상이 둘이라 노트도 둘이다 — 한 강으로 합치고 id 를 다시 매긴다."""
+    a = NOTE_FIELDS.replace("강번호: 7", "강번호: 1").replace("7강 - 데이터 전처리 2", "1강 - 자료구조란")
+    (tmp_path / "자료구조 1강 - 자료구조란.md").write_text(a.replace("오픈소스기반데이터분석", "자료구조"), encoding="utf-8")
+    (tmp_path / "자료구조 1강 - 자료구조란_ (2).md").write_text(
+        "# 자료구조 1강 - 자료구조란 (2)\n\n## 둘째 영상\n\n### 정보\n**쉬운 정의**: 가공한 자료\n", encoding="utf-8")
+    notes = sn.load_course_notes(tmp_path, "자료구조")
+    assert len(notes) == 1
+    items = [it for g in notes[0]["groups"] for it in g["items"]]
+    assert [it["id"] for it in items] == [f"L01-{i:02d}" for i in range(1, len(items) + 1)]
+    assert items[-1]["name"] == "정보" and items[-1]["path"].endswith("_ (2).md")
+
+
+def test_q_prefixes_are_removed_and_titles_fall_back_to_the_file_name(tmp_path):
+    assert sd.clean_stem("Q1 지문 [가]에 알맞은 것은?") == "지문 [가]에 알맞은 것은?"
+    assert sd.clean_stem("Q2 2. 다음 중") == "다음 중"
+    (tmp_path / "자료구조 2강 - 배열.md").write_text("## 배열\n\n### 정의\n**쉬운 정의**: 같은 자료형\n",
+                                                    encoding="utf-8")
+    assert sn.load_course_notes(tmp_path, "자료구조")[0]["title"] == "배열"

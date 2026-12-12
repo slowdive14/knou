@@ -232,8 +232,13 @@ def note_files(notes_dir, course: str) -> list:
 
 
 def load_course_notes(notes_dir, course: str) -> list:
-    """그 과목 노트를 모두 읽어 parse_note 결과 목록으로(강 번호 순)."""
-    out = []
+    """그 과목 노트를 모두 읽어 parse_note 결과 목록으로(강 번호 순).
+
+    한 강에 영상이 둘이면 노트도 둘이다(자료구조 '1강 - …' 과 '1강 - …_ (2)').
+    같은 강의 노트는 한 강으로 합치고, 카드마다 자기 노트 파일(path)을 단다 —
+    옵시디언 링크가 그 카드가 들어 있는 노트로 가야 한다.
+    """
+    by_lec: dict = {}
     for lec, p in note_files(notes_dir, course):
         try:
             note = parse_note(p.read_text(encoding="utf-8"))
@@ -242,5 +247,27 @@ def load_course_notes(notes_dir, course: str) -> list:
         note["lec"] = note.get("lec") or lec
         note["file"] = p.name
         note["path"] = str(p)
+        if not note.get("title"):
+            # 제목 줄 모양이 다른 노트 — 파일 이름 '과목 2강 - 배열' 에서 가져온다
+            m = re.match(re.escape(course) + r"\s+\d{1,2}강\s*[-–—:]\s*(.+)", p.stem)
+            note["title"] = re.sub(r"[_\s]*\(\d+\)$", "", m.group(1)).strip() if m else ""
+        for g in note["groups"]:
+            for it in g["items"]:
+                it["path"] = str(p)
+        if lec not in by_lec:
+            by_lec[lec] = note
+            continue
+        first = by_lec[lec]
+        first["groups"] += note["groups"]
+        first["summary"] += [s for s in note["summary"] if s not in first["summary"]]
+        first["checklist"] += note["checklist"]
+    out = []
+    for lec in sorted(by_lec):
+        note = by_lec[lec]
+        n = 0
+        for g in note["groups"]:                # 합친 뒤 id 를 다시 매긴다
+            for it in g["items"]:
+                n += 1
+                it["id"] = f"L{note['lec']:02d}-{n:02d}"
         out.append(note)
     return out

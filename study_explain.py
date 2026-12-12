@@ -17,7 +17,7 @@ import json
 import re
 from pathlib import Path
 
-PROMPT = """너는 한국방송통신대학교 '{course}' 조교다. {lec}강 '{title}' 실습 코드를
+PROMPT = """너는 한국방송통신대학교 '{course}' 조교다. {lec}강 '{title}' 의 코드(파이썬·C 등)를
 컴퓨터를 전공하지 않은 학생도 이해하게 한 줄씩 풀어 준다.
 
 코드 블록마다 다음을 만든다:
@@ -77,7 +77,7 @@ def lecture_blocks(lec: dict) -> list:
 def blocks_text(items: list) -> str:
     parts = []
     for i, (name, b) in enumerate(items):
-        s = f"### 블록 {i} — {name}\n```python\n{b['src']}\n```"
+        s = f"### 블록 {i} — {name}\n```\n{b['src']}\n```"
         if b.get("ok") and str(b.get("out") or "").strip():
             s += f"\n[실제 출력]\n{str(b['out'])[:OUT_LIMIT]}"
         parts.append(s)

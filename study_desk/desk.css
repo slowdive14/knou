@@ -204,6 +204,7 @@ details.card > summary {
 }
 details.card > summary::-webkit-details-marker { display: none; }
 details.card > summary::before { content: "＋"; color: var(--accent); width: 1em; }
+details.card > summary .chip.warn { margin-left: auto; }
 details.card[open] > summary::before { content: "－"; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--none); flex: none; }
 .dot.k0 { background: var(--bad); } .dot.k1 { background: var(--warn); } .dot.k2 { background: var(--good); }
@@ -259,6 +260,10 @@ details.card[open] > summary::before { content: "－"; }
 }
 .opt .no { font-weight: 800; color: var(--accent); }
 .opt .tx { white-space: pre-wrap; }
+.options.nums { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.options.nums .opt { grid-template-columns: 1fr; justify-items: center; font-size: 1.3rem; min-height: 54px; }
+.q-img.sheet { background: #fff; padding: 6px; cursor: zoom-in; }
+.q-img.sheet.big { max-width: none; width: 160%; cursor: zoom-out; }
 .opt.correct { background: var(--good-bg); border-color: var(--good); }
 .opt.wrong { background: var(--bad-bg); border-color: var(--bad); }
 .opt.locked { cursor: default; }

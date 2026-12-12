@@ -90,6 +90,67 @@ def repair_bank(client, path: Path, bank: dict, pdf, quiz_dir: Path,
     return res
 
 
+def crop_missing(course=None, year=None) -> int:
+    """원본 그림이 없는 기출 문항을 모두 시험지에서 잘라 붙인다.
+
+    학습 데스크는 기출을 원본 시험지 조각으로 낸다(옮겨 적은 글은 검색·해설용).
+    글과 정답은 건드리지 않고 sheet_image 만 채운다. 문항 자리는 문항자리.json
+    캐시를 쓰고, 처음 보는 쪽만 AI 에게 묻는다.
+    """
+    import quiz_intro as qi
+    from config import load_config
+    from quiz_page import default_quiz_paths
+    cfg = load_config()
+    quiz_dir = Path(default_quiz_paths(cfg)[0])
+    work = Path(cfg.downloads_dir) / "_기출"
+    client = fx.gemini_client()
+    if client is None:
+        _log("■ Gemini 키를 읽지 못했습니다.")
+        return 1
+    backup = quiz_dir / BACKUP_DIR / datetime.now().strftime(
+        "원본붙이기-%Y%m%d-%H%M%S")
+    backup.mkdir(parents=True, exist_ok=True)
+    pdfs: dict = {}
+    total = {"cut": 0, "miss": 0}
+    for p, d in fx.exam_banks(quiz_dir, course):
+        if lint.is_variant(d) or (year and fx.bank_key(d)[0] != year):
+            continue
+        todo = [q for q in d.get("questions") or [] if not q.get(rg.SHEET_FIELD)]
+        if not todo:
+            continue
+        c = str(d.get("course") or "")
+        if c not in pdfs:
+            pdfs[c] = fx.usable_pdfs(work, c, client, _log)
+        got = pdfs[c].get(fx.bank_key(d))
+        if got is None:
+            _log(f"■ {c} {d.get('name')} — 시험지 PDF 가 없어 건너뜁니다")
+            total["miss"] += len(todo)
+            continue
+        _log(f"■ {c} {d.get('name')} — 원본 그림이 없는 {len(todo)}문항")
+        shutil.copy2(p, backup / p.name)
+        pages = rg.question_boxes(client, got[0], _log)
+        cut = 0
+        for q in todo:
+            png, _where = rg.crop_question(got[0], pages, lint.q_no(q))
+            if not png:
+                total["miss"] += 1
+                continue
+            name = qi.image_name(d.get("course"), d.get("seq"),
+                                 f"{q.get('qid')}_원본")
+            qi.save_image(quiz_dir, name, png)
+            q[rg.SHEET_FIELD] = name
+            cut += 1
+        total["cut"] += cut
+        _log(f"   {cut}문항에 원본 그림을 붙였습니다")
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
+                       encoding="utf-8")
+        tmp.replace(p)
+    _log(f"\n■ 원본 그림을 붙인 문항 {total['cut']}개 · 자리를 못 찾은 문항 {total['miss']}개")
+    _log(f"   되돌리려면: {backup}")
+    return 0
+
+
 def recrop_all(course=None, year=None) -> int:
     """잘라 둔 원본 그림을 새 자르기 규칙으로 다시 만들고, 원본 그림으로 내던
     문항은 다시 두 번 읽어 본다(지문이 빠진 채 읽어 갈렸을 수 있다)."""
@@ -157,10 +218,14 @@ def main(argv=None) -> int:
     ap.add_argument("--dry", action="store_true", help="검사만 하고 고치지 않는다")
     ap.add_argument("--retry", action="store_true",
                     help="원본 그림으로 내기로 한 문항도 다시 읽어 본다")
+    ap.add_argument("--crop-all", action="store_true",
+                    help="원본 그림이 없는 기출 문항을 모두 잘라 붙인다(학습 데스크용)")
     ap.add_argument("--recrop", action="store_true",
                     help="잘라 둔 원본 그림을 모두 다시 자르고, 원본 그림으로 "
                          "내던 문항은 다시 두 번 읽어 본다")
     a = ap.parse_args(argv)
+    if a.crop_all:
+        return crop_missing(a.course, a.year)
     if a.recrop:
         return recrop_all(a.course, a.year)
 
