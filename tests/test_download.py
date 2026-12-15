@@ -183,3 +183,10 @@ def test_other_naming_styles_and_title_fallback():
     got = match_pdf_post(posts, 1)
     assert got and got["save_nm"] == "abc"
     assert match_pdf_post(posts, 2) is None
+
+
+def test_algorithm_style_names():
+    """알고리즘 강의자료실: '알고리즘_01_강의록.pdf' — 밑줄 사이 번호."""
+    from download import _seq_in_name
+    assert _seq_in_name("알고리즘_01_강의록.pdf", 1) and _seq_in_name("알고리즘_14_강의록.pdf", 14)
+    assert not _seq_in_name("알고리즘_11_강의록.pdf", 1) and not _seq_in_name("알고리즘_14_강의록.pdf", 4)

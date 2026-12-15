@@ -101,6 +101,9 @@ def _seq_in_name(display_nm: str, seq: int) -> bool:
     # 'N주차'·'제N강'·'N차시' 도 같은 뜻으로 본다(과목마다 이름 짓는 법이 다르다).
     if re.search(rf"(?<!\d)0*{seq}\s*(?:강|주차|차시)(?![0-9])", display_nm):
         return True
+    # '알고리즘_01_강의록.pdf' 처럼 밑줄 사이의 번호
+    if re.search(rf"_0*{seq}_", display_nm):
+        return True
     # 'NN_…'·'NN.…'·'N-…' 처럼 이름 맨 앞의 번호
     return re.match(rf"0*{seq}(?:[_.\-\s]|$)(?!\d)", display_nm) is not None
 
@@ -174,7 +177,7 @@ async (count) => {
 
 
 def fetch_data_posts(page, atlc_no: str, sbjt_id: str, cnts_id: str,
-                     count: int = 100, timeout: int = 20000) -> list[dict]:
+                     count: int = 500, timeout: int = 20000) -> list[dict]:
     """강의자료실에 진입해 글 목록(첨부 메타 포함)을 AJAX로 가져온다.
 
     page 는 로그인된 상태여야 한다. fnCourseDataPage 가 없으면 나의학습으로 이동 후 시도.
