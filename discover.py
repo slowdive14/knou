@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
 from dataclasses import dataclass
 
@@ -200,13 +201,39 @@ async ({atlcNo, sType}) => {
 """ % LECT_LIST_AJAX
 
 
+def _save_failure(page, what: str) -> str:
+    """실패한 순간의 화면 사진을 logs/ 에 남긴다(비밀번호 칸은 비어 있는 상태) → 경로."""
+    from datetime import datetime
+    try:
+        d = Path(__file__).resolve().parent / "logs"
+        d.mkdir(exist_ok=True)
+        path = d / f"fail_{what}_{datetime.now():%Y%m%d_%H%M%S}.png"
+        page.screenshot(path=str(path), full_page=True)
+        return str(path)
+    except Exception:  # noqa: BLE001
+        return "(못 찍음)"
+
+
 def list_courses(page) -> list[Course]:
     """현재 '나의 학습' 페이지 DOM에서 수강 과목 목록을 읽는다.
 
     호출 전 page 는 retrieveUMYStudy.sdo 에 로그인된 상태여야 한다
     (auth.ensure_logged_in 이 남겨둔 상태 그대로; 재이동 시 세션 끊김 주의).
     """
-    page.wait_for_selector(".lecture-progress-item", timeout=15000)
+    try:
+        page.wait_for_selector(".lecture-progress-item", timeout=15000)
+    except Exception:
+        # 한 번 더 — 창이 화면 밖이거나 느리면 늦게 그려질 수 있다
+        try:
+            page.goto("https://ucampus.knou.ac.kr/ekp/user/study/retrieveUMYStudy.sdo",
+                      wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_selector(".lecture-progress-item", timeout=20000)
+        except Exception as e:
+            shot = _save_failure(page, "과목목록")
+            raise RuntimeError(
+                f"'나의 학습' 과목 목록이 뜨지 않았습니다 — 지금 주소: {page.url} "
+                f"(화면 사진: {shot}). 로그인이 끝나지 않았거나 화면이 달라진 것입니다."
+            ) from e
     rows = page.evaluate(_COURSES_JS)
     return [parse_course_row(r) for r in rows]
 
