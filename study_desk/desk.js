@@ -985,7 +985,7 @@ function viewStats(app) {
       qids.length ? tg : null, list);
   })));
   const rounds = {};
-  for (const a of all) if (a.round && a.round !== "연습") (rounds[a.round] ||= []).push(a);
+  for (const a of all) if (a.round && a.round !== "연습" && a.round !== "대화") (rounds[a.round] ||= []).push(a);
   const rlist = Object.entries(rounds).sort((a, b) => (b[1][0].at || 0) - (a[1][0].at || 0)).slice(0, 15);
   page.append(el("h2", {}, "최근 세트"));
   if (!rlist.length) page.append(el("p", { class: "muted" }, "아직 없습니다."));
