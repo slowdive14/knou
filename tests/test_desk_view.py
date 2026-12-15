@@ -82,3 +82,16 @@ def test_last_progress_line_is_shown(tmp_path):
     assert dv.last_progress(log) == ""
     log.write_text("■ 1강 알고리즘 소개 — 만드는 중…\n   1강: 문항 10개(코드 3)\n\n", encoding="utf-8")
     assert dv.last_progress(log) == "1강: 문항 10개(코드 3)"
+
+
+def test_closing_the_app_leaves_ai_generation_running(monkeypatch, tmp_path):
+    """앱을 껐다 켜면 만들던 AI 문항이 통째로 사라졌다 — 끝까지 두고 다시 켠 앱이 이어 본다."""
+    import os
+    p = _Proc()
+    monkeypatch.setitem(dv.MAKING, "알고리즘", p)
+    dv.close_all()
+    assert p.alive
+    monkeypatch.setattr(dv, "gen_log", lambda c: tmp_path / f"{c}.log")
+    assert dv.gen_pid_alive("알고리즘") is None
+    dv.gen_pid_file("알고리즘").write_text(str(os.getpid()), encoding="utf-8")
+    assert dv.gen_pid_alive("알고리즘") == os.getpid()

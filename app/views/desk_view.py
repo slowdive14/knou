@@ -35,6 +35,7 @@ PORTS = range(8770, 8800)
 RUNNING: dict = {}
 MAKING: dict = {}          # 과목 → Popen (AI 문항 만드는 중)
 STATUS: dict = {}          # 과목 → 지금 화면의 상태 글(진행 표시를 여기에 쓴다)
+WATCHING: set = set()      # 앱을 다시 켜기 전에 시작한 만들기를 지켜보는 중인 과목
 
 _NOTE_RE = re.compile(r"^(.+?)\s+(\d{1,2})강\s*[-–—]")
 
@@ -203,11 +204,40 @@ def close_desk(course: str) -> None:
 
 
 def close_all() -> None:
+    # 데스크 서버는 끄지만 AI 문항 만들기는 끝까지 둔다 — 앱을 껐다 켜면 만들던
+    # 것이 통째로 사라졌다(13:37 에 누른 알고리즘이 아무것도 남기지 못한 까닭).
+    # 다시 켠 앱은 pid 파일로 이어서 지켜본다(gen_pid_alive).
     for c in list(RUNNING):
         close_desk(c)
-    for p in list(MAKING.values()):
-        if p.poll() is None:
-            p.terminate()
+
+
+def gen_pid_file(course: str) -> Path:
+    return gen_log(course).with_suffix(".pid")
+
+
+def pid_alive(pid: int) -> bool:
+    """그 프로세스가 아직 도는가(Windows: 종료 코드가 STILL_ACTIVE)."""
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, int(pid))      # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259
+    except Exception:  # noqa: BLE001 - Windows 가 아니면 모른다고 본다
+        return False
+
+
+def gen_pid_alive(course: str) -> int | None:
+    """앱을 다시 켜기 전에 시작한 AI 문항 만들기가 아직 돌면 그 pid."""
+    try:
+        pid = int(gen_pid_file(course).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return pid if pid_alive(pid) else None
 
 
 atexit.register(close_all)
@@ -258,6 +288,27 @@ def build_desk_view(page=None) -> ft.Control:
             status.color = APRI
         # 화면을 다시 그려도 진행 표시가 새 줄에 이어지게 — 지켜보는 쪽은 이 표를 본다
         STATUS[course] = status
+        orphan = None if course in MAKING else gen_pid_alive(course)
+        if orphan:
+            status.value = "AI 문항을 만드는 중…(앱을 다시 켜기 전에 시작) · " + \
+                (last_progress(gen_log(course)) or "")
+            status.color = APRI
+            if course not in WATCHING:
+                WATCHING.add(course)
+
+                def follow():
+                    import time
+                    while pid_alive(orphan):
+                        STATUS[course].value = ("AI 문항을 만드는 중…(앱을 다시 켜기 전에 시작) · "
+                                                + (last_progress(gen_log(course)) or ""))
+                        _update()
+                        time.sleep(3)
+                    WATCHING.discard(course)
+                    st = STATUS[course]
+                    st.value = "끝났습니다 — [열기]로 확인하세요 · " + last_progress(gen_log(course))
+                    st.color = MINT
+                    _update()
+                threading.Thread(target=follow, daemon=True).start()
 
         def on_open(_):
             try:
@@ -286,8 +337,8 @@ def build_desk_view(page=None) -> ft.Control:
             import time
 
             from proc_util import popen_hidden
-            if course in MAKING and MAKING[course].poll() is None:
-                return
+            if (course in MAKING and MAKING[course].poll() is None) or gen_pid_alive(course):
+                return                          # 이미 만드는 중(앱을 다시 켜기 전 것 포함)
             log = gen_log(course)
             log.parent.mkdir(parents=True, exist_ok=True)
             out = log.open("w", encoding="utf-8")
@@ -296,6 +347,10 @@ def build_desk_view(page=None) -> ft.Control:
                                  "--course", course], cwd=str(PROJECT_ROOT),
                                 stdout=out, stderr=subprocess.STDOUT, env=env)
             MAKING[course] = proc
+            try:
+                gen_pid_file(course).write_text(str(proc.pid), encoding="utf-8")
+            except OSError:
+                pass
             started = time.time()
             status.value = "AI 문항을 만드는 중… (노트가 있는 강마다 1~2분, 다른 화면에 가 있어도 계속)"
             status.color = APRI
@@ -338,7 +393,7 @@ def build_desk_view(page=None) -> ft.Control:
             "AI 문항 만들기", icon=ft.Icons.AUTO_AWESOME, on_click=on_make,
             tooltip="헷갈리는 짝 대조표와 연습 문항을 만듭니다(아직 없는 강만). "
                     "코드 문항은 실제로 돌려 확인한 것만 남깁니다.",
-            disabled=course in MAKING and MAKING[course].poll() is None)
+            disabled=(course in MAKING and MAKING[course].poll() is None) or bool(orphan))
         log_btn = ft.TextButton("진행 기록", icon=ft.Icons.RECEIPT_LONG, on_click=on_log,
                                 tooltip="AI 문항 만들기에서 무엇을 하고 있는지(했는지) 기록 파일로 봅니다",
                                 visible=gen_log(course).exists())
