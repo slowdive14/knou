@@ -526,3 +526,75 @@ def test_the_server_writes_a_fix_into_the_quiz_bank(tmp_path):
     # 다시 만들면 데스크에 '직접 고친 답' 으로 나오고, 또 고칠 수 있다
     again = sd.from_bank(q, 7, "형성평가", [], 3, "자료구조_7강.json")
     assert again["verified"] == "직접 고친 답" and again["answer"] == 4 and sd.fixable(again)
+
+
+# ---- 노트가 아직 없는 강 (알고리즘처럼 막 시작한 과목) -----------------------
+def test_lectures_without_notes_are_on_the_desk(tmp_path, monkeypatch):
+    import quiz_page as qp
+    from quizbank import bank_path, make_bank, save_bank
+
+    class _Cfg:
+        summary_dir = str(tmp_path)
+        base_dir = tmp_path
+        downloads_dir = tmp_path / "dl"
+    (tmp_path / "알고리즘 1강 - 소개.md").write_text(
+        "# 알고리즘 1강 - 소개\n\n## 소개\n\n### 알고리즘\n**쉬운 정의**: 절차.\n", encoding="utf-8")
+    (tmp_path / "lectures.json").write_text(json.dumps({"courses": [{"name": "알고리즘", "lectures": [
+        {"seq": 1, "name": "소개"}, {"seq": 2, "name": "정렬 (1)"}]}]}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(qp, "default_quiz_paths", lambda c: (tmp_path / "퀴즈", tmp_path / "q.html"))
+    save_bank(bank_path(_Cfg, "알고리즘", 2), make_bank("알고리즘", 2, "정렬 (1)", [
+        {"qid": "9", "source": "형성평가", "question": "Q1 정렬은?", "answer_no": 1,
+         "options": [{"no": i, "text": f"보기{i}"} for i in range(1, 5)]}]))
+    data = sd.collect(_Cfg, "알고리즘")
+    lecs = {l["lec"]: l for l in data["lectures"]}
+    assert not lecs[1].get("no_note") and lecs[2]["no_note"] and lecs[2]["title"] == "정렬 (1)"
+    q = [q for q in data["questions"] if q["lec"] == 2][0]
+    assert q["id"] == "F02-01" and q["concept_id"] == ""      # 노트가 없어도 풀 수 있다
+
+
+def test_note_jobs_run_one_at_a_time(tmp_path):
+    class _P:
+        def __init__(self):
+            self.code = None
+        def poll(self):
+            return self.code
+        @property
+        def returncode(self):
+            return self.code
+    made = []
+    jobs = sd.NoteJobs("알고리즘", tmp_path, launcher=lambda lec, log: made.append(lec) or _P())
+    assert jobs.start(3)[0] and jobs.status()["running"] == 3
+    ok, msg = jobs.start(4)
+    assert not ok and "3강" in msg and made == [3]
+    jobs.proc.code = 0
+    assert jobs.status() == {"running": None, "last": {"lec": 3, "ok": True}}
+
+
+def test_the_server_starts_notes_only_for_lectures_without_one(tmp_path):
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    data = {"course": "알고리즘", "questions": [], "lectures": [
+        {"lec": 1, "title": "소개", "groups": []}, sd.empty_lecture(2, "정렬")]}
+    (tmp_path / "data.js").write_text("window.DESK = " + json.dumps(data, ensure_ascii=False) + ";\n",
+                                      encoding="utf-8")
+    started = []
+    jobs = sd.NoteJobs("알고리즘", tmp_path, launcher=lambda lec, log: started.append(lec) or object())
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), sd.make_handler(tmp_path, None, jobs))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}/api/note"
+
+    def post(body):
+        req = urllib.request.Request(base, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            return urllib.request.urlopen(req).status
+        except urllib.error.HTTPError as e:
+            return e.code
+    try:
+        assert post({"lec": 1}) == 400 and post({"lec": "x"}) == 400
+        assert post({"lec": 2}) == 200 and started == [2]
+    finally:
+        srv.shutdown()
+        srv.server_close()

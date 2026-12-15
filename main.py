@@ -294,6 +294,8 @@ class _Ctx:
         self.downloads_dir = Path(cfg.downloads_dir)
         self.summary_dir = Path(cfg.summary_dir)
         self.posts_cache: dict[str, list] = {}  # 과목별 강의자료실 글목록 재사용
+        # 이번 실행에서 노트가 생기거나 바뀐 과목 — 끝나면 학습 데스크를 다시 만든다
+        self.desk_courses: set[str] = set()
 
 
 def _knouon_weeks(page, course: str, logger) -> list:
@@ -639,12 +641,33 @@ def _harvest_missing(c: _Ctx, pairs) -> None:
             c.logger.info("  새로 담을 형성평가가 없습니다")
             return
         c.logger.info("  형성평가 %d문항을 새로 담았습니다", got["added"])
+        # 데스크가 이미 있는 과목이면 새 문항이 데스크에도 들어가게
+        import study_desk as sd
+        c.desk_courses |= {k for k in got["courses"]
+                           if sd.desk_dir(c.cfg, k).joinpath("index.html").exists()}
         n = hq.fill_ai_answers(sorted(got["courses"]),
                                on_event=lambda m: c.logger.info("  %s", m))
         if n:
             c.logger.info("  %d문항에 'AI 풀이 답(공식 정답 아님)' 을 적었습니다", n)
     except Exception as e:  # noqa: BLE001 - 모으기 실패가 이수를 막지 않게
         c.logger.info("  형성평가 모으기 건너뜀: %s", str(e)[:120])
+
+
+def _refresh_desks(c: _Ctx) -> None:
+    """노트가 생기거나 바뀐 과목의 학습 데스크를 다시 만든다(AI 호출 없음).
+
+    데스크에서 '이 강 노트 만들기' 를 누른 뒤 새로고침만 하면 노트가 보이게.
+    실패해도 실행 결과에는 영향을 주지 않는다.
+    """
+    if not c.desk_courses:
+        return
+    import study_desk as sd
+    for course in sorted(c.desk_courses):
+        try:
+            c.logger.info("■ %s 학습 데스크 다시 만들기", course)
+            sd.build(course, on_event=lambda m: c.logger.info("  %s", m))
+        except Exception as e:  # noqa: BLE001
+            c.logger.info("  %s 데스크 다시 만들기 건너뜀: %s", course, str(e)[:120])
 
 
 def _needs_gemini(stages) -> bool:
@@ -801,6 +824,9 @@ def _run(mode: str, course: str | None = None, seq=None,
                         rec = state.setdefault(key, {})
                         rec["extra_videos"] = r["extra_videos"]
                     save_state(state_path, state)
+                    if r["ok"] and not r.get("skipped") and \
+                            stage in ("summarize", "capture"):
+                        c.desk_courses.add(cname)
                     if r["ok"]:
                         tag = "skip" if r.get("skipped") else "완료"
                         logger.info("  ✓ %s: %s", stage, tag)
@@ -826,6 +852,7 @@ def _run(mode: str, course: str | None = None, seq=None,
                 ctx.close()
             except Exception:
                 pass
+            _refresh_desks(c)
 
     skipped_lec = len(pairs) - len(todo_all)
     deferred = len(todo_all) - len(todo)

@@ -361,3 +361,8 @@ ul.repeat .toggle { margin-left: 4px; padding: 2px 10px; font-size: .9rem; }
 .wrong-row .q-img.thumb { grid-column: 1; max-height: 120px; width: auto; max-width: 100%; justify-self: start; cursor: zoom-in; margin: 4px 0; }
 .wrong-row .q-img.thumb.big { max-height: none; width: auto; max-width: 100%; cursor: zoom-out; }
 .wrong-row button { align-self: start; }
+
+/* 노트가 아직 없는 강 */
+.lec-list li.no-note button { opacity: .6; }
+.lec-list li.no-note button[aria-current="true"] { opacity: 1; }
+.muted.small { font-size: .8rem; }

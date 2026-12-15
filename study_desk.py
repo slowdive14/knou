@@ -369,8 +369,55 @@ def add_exam_note(item: dict, note, card_ids: set) -> None:
         item["flag"] = re.sub(r"^정답표 확인 필요\s*[—–-]\s*", "", str(note["flag"]))
 
 
+def course_catalog(cfg, course: str) -> dict:
+    """그 과목의 강 {번호: 강 이름} — 노트가 없는 강도 데스크에 넣으려고.
+
+    강의 목록(lectures.json, 이수·요약을 돌리면 갱신)을 먼저 보고, 없으면 퀴즈 은행
+    이름·받아 둔 강의록 파일에서 번호라도 찾는다.
+    """
+    out: dict = {}
+    base = Path(getattr(cfg, "base_dir", "") or ".")
+    try:
+        snap = json.loads((base / "lectures.json").read_text(encoding="utf-8"))
+        for c in snap.get("courses") or []:
+            if c.get("name") == course:
+                for lec in c.get("lectures") or []:
+                    if int(lec.get("seq") or 0) > 0:
+                        out[int(lec["seq"])] = str(lec.get("name") or "")
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    try:
+        from quiz_page import default_quiz_paths
+        for p in Path(default_quiz_paths(cfg)[0]).glob(f"{course}_*강.json"):
+            m = re.fullmatch(re.escape(course) + r"_(\d+)강", p.stem)
+            if m:
+                try:
+                    name = str(json.loads(p.read_text(encoding="utf-8")).get("name") or "")
+                except (OSError, ValueError, AttributeError):
+                    name = ""
+                out.setdefault(int(m.group(1)), name)
+                if name and not out[int(m.group(1))]:
+                    out[int(m.group(1))] = name
+    except Exception:  # noqa: BLE001 - 목록이 없어도 노트 있는 강은 나온다
+        pass
+    try:
+        for p in Path(getattr(cfg, "downloads_dir", "") or "").glob(f"{course}_*강.pdf"):
+            m = re.fullmatch(re.escape(course) + r"_(\d+)강", p.stem)
+            if m:
+                out.setdefault(int(m.group(1)), "")
+    except (OSError, TypeError):
+        pass
+    return out
+
+
+def empty_lecture(lec: int, title: str) -> dict:
+    """노트가 아직 없는 강 — 데스크에 회색으로 두고 '노트 만들기' 를 띄운다."""
+    return {"lec": lec, "title": title, "no_note": True, "note_uri": "",
+            "summary": [], "checklist": [], "groups": [], "pairs": []}
+
+
 def collect(cfg, course: str) -> dict:
-    """과목의 데스크 데이터(dict)."""
+    """과목의 데스크 데이터(dict). 노트가 없는 강도 넣는다(형성평가는 풀 수 있다)."""
     from quiz_page import default_quiz_paths
     from quizbank import (bank_path, correct_nos, load_bank, normalize_question,
                           options_missing)
@@ -379,8 +426,13 @@ def collect(cfg, course: str) -> dict:
     left_out: list = []
     gen_dir = desk_dir(cfg, course) / "생성"
     lectures, questions = [], []
-    for note in notes:
-        lec = note["lec"]
+    by_lec = {n["lec"]: n for n in notes}
+    catalog = course_catalog(cfg, course)
+    for lec in sorted(set(by_lec) | set(catalog)):
+        note = by_lec.get(lec)
+        if note is None:
+            lectures.append(empty_lecture(lec, catalog.get(lec) or ""))
+            note = {"lec": lec, "groups": []}
         gen = {}
         gp = gen_dir / f"L{lec:02d}.json"
         if gp.exists():
@@ -388,7 +440,8 @@ def collect(cfg, course: str) -> dict:
                 gen = json.loads(gp.read_text(encoding="utf-8"))
             except ValueError:
                 gen = {}
-        lectures.append(lecture_view(note, gen))
+        if lec in by_lec:
+            lectures.append(lecture_view(note, gen))
         cards = [c for g in note["groups"] for c in g["items"]]
         bank = load_bank(bank_path(cfg, course, lec))
         n = 0
@@ -496,9 +549,13 @@ def build(course: str, on_event=None) -> Path:
     by_src: dict = {}
     for q in data["questions"]:
         by_src[q["src"]] = by_src.get(q["src"], 0) + 1
-    log(f"■ {course} 학습 데스크: 강 {len(data['lectures'])}개 · 카드 {n_cards}개 · "
-        + " · ".join(f"{k} {v}개" for k, v in by_src.items())
-        + (f" · 못 찾은 그림 {missing}개" if missing else ""))
+    no_note = sum(1 for lec in data["lectures"] if lec.get("no_note"))
+    parts = [f"강 {len(data['lectures'])}개"
+             + (f"(노트 없는 강 {no_note}개)" if no_note else ""), f"카드 {n_cards}개"]
+    parts += [f"{k} {v}개" for k, v in by_src.items()]
+    if missing:
+        parts.append(f"못 찾은 그림 {missing}개")
+    log(f"■ {course} 학습 데스크: " + " · ".join(parts))
     log(f"   {out / 'index.html'}")
     return out
 
@@ -710,7 +767,50 @@ def write_log_note(root: Path) -> None:
         pass
 
 
-def make_handler(root: Path, quiz_dir=None):
+# ---- 데스크에서 '이 강 노트 만들기' — main.py 요약을 그 강만 돌린다 ----
+PROJECT_DIR = Path(__file__).resolve().parent
+
+
+class NoteJobs:
+    """노트 만들기 작업(한 번에 하나 — 브라우저 프로필을 같이 쓸 수 없다)."""
+
+    def __init__(self, course: str, logs_dir=None, launcher=None):
+        self.course = course
+        self.logs_dir = Path(logs_dir) if logs_dir else PROJECT_DIR / "logs"
+        self.launcher = launcher or self._launch
+        self.proc = None
+        self.lec = None
+        self.last: dict = {}          # 끝난 작업 {"lec", "ok"}
+
+    def _launch(self, lec: int, log_path: Path):
+        import subprocess
+        cmd = [sys.executable, str(PROJECT_DIR / "main.py"), "--mode", "요약",
+               "--course", self.course, "--seq", str(int(lec))]
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        f = log_path.open("w", encoding="utf-8")
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        return subprocess.Popen(cmd, cwd=str(PROJECT_DIR), stdout=f,
+                                stderr=subprocess.STDOUT, creationflags=flags)
+
+    def status(self) -> dict:
+        if self.proc is not None and self.proc.poll() is not None:
+            self.last = {"lec": self.lec, "ok": self.proc.returncode == 0}
+            self.proc, self.lec = None, None
+        return {"running": self.lec, "last": self.last or None}
+
+    def start(self, lec: int) -> tuple[bool, str]:
+        if self.status()["running"] is not None:
+            return False, f"{self.lec}강 노트를 만드는 중입니다 — 끝난 뒤 다시 눌러 주세요"
+        log = self.logs_dir / f"desk_note_{self.course}_{int(lec)}.log"
+        try:
+            self.proc = self.launcher(int(lec), log)
+        except OSError as e:
+            return False, f"시작하지 못했습니다: {e}"
+        self.lec = int(lec)
+        return True, str(log)
+
+
+def make_handler(root: Path, quiz_dir=None, jobs=None):
     from http.server import SimpleHTTPRequestHandler
 
     log_path = root / LOG_FILE
@@ -748,10 +848,27 @@ def make_handler(root: Path, quiz_dir=None):
         def do_GET(self):
             if self.path.split("?")[0] == "/api/events":
                 return self._json(200, read_events(log_path))
+            if self.path.split("?")[0] == "/api/note":
+                return self._json(200, jobs.status() if jobs else {"running": None, "last": None})
             return super().do_GET()
 
+        def _note(self, got):
+            """{"lec": N} — 노트가 없는 강(데스크 데이터에 적힌 강)만 만든다."""
+            if jobs is None:
+                return self._json(503, {"error": "노트 만들기를 쓸 수 없습니다"})
+            try:
+                lec = int((got or {}).get("lec"))
+            except (TypeError, ValueError, AttributeError):
+                return self._json(400, {"error": "강 번호가 필요합니다"})
+            lecs = {int(l.get("lec") or 0): l for l in load_desk_data(root).get("lectures") or []}
+            if lec not in lecs or not lecs[lec].get("no_note"):
+                return self._json(400, {"error": f"{lec}강은 노트를 만들 강이 아닙니다"})
+            ok, msg = jobs.start(lec)
+            return self._json(200 if ok else 409, {"started": ok, "message": msg})
+
         def do_POST(self):
-            if self.path.split("?")[0] != "/api/events":
+            route = self.path.split("?")[0]
+            if route not in ("/api/events", "/api/note"):
                 return self._json(404, {"error": "없는 주소"})
             # JSON 만 받는다 — 다른 사이트가 보내는 단순 요청을 막는다
             if "application/json" not in (self.headers.get("Content-Type") or ""):
@@ -763,6 +880,8 @@ def make_handler(root: Path, quiz_dir=None):
                 got = json.loads(self.rfile.read(n).decode("utf-8"))
             except ValueError:
                 return self._json(400, {"error": "JSON 이 아닙니다"})
+            if route == "/api/note":
+                return self._note(got)
             events = got if isinstance(got, list) else [got]
             saved = append_events(log_path, events)
             if saved:
@@ -792,7 +911,8 @@ def serve(course: str, port: int = 0, open_browser: bool = True) -> None:
     quiz_dir = Path(default_quiz_paths(load_config())[0])
     for p in ([port] if port else range(8770, 8800)):
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", p), make_handler(root, quiz_dir))
+            srv = ThreadingHTTPServer(("127.0.0.1", p), make_handler(
+                root, quiz_dir, NoteJobs(course, Path(load_config().logs_dir))))
             break
         except OSError:
             continue

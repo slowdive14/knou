@@ -55,7 +55,34 @@ def note_courses(notes_dir) -> dict:
     return {c: len(v) for c, v in out.items()}
 
 
-def course_summary(cfg, course: str, n_notes: int) -> dict:
+def desk_courses(cfg) -> dict:
+    """데스크에 보일 과목 → {과목: (노트가 있는 강 수, 전체 강 수)}.
+
+    노트가 한 편도 없어도 형성평가나 받아 둔 강의록이 있으면 넣는다(알고리즘처럼
+    이제 막 시작한 과목). 전체 강 수는 강의 목록(lectures.json)에서 — 모르면 0.
+    """
+    from study_desk import course_catalog
+    notes = note_courses(cfg.summary_dir)
+    names = set(notes)
+    try:
+        snap = json.loads((Path(cfg.base_dir) / "lectures.json").read_text(encoding="utf-8"))
+        names |= {str(c.get("name") or "") for c in snap.get("courses") or []}
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    out = {}
+    for course in sorted(n for n in names if n):
+        catalog = course_catalog(cfg, course)
+        if not notes.get(course):
+            # 노트도 문항도 강의록도 없는 과목(교양 교육 등)은 뺀다
+            has_material = any(Path(cfg.downloads_dir).glob(f"{course}_*강.pdf")) or \
+                course_summary(cfg, course, 0)["formative"]
+            if not has_material:
+                continue
+        out[course] = (notes.get(course, 0), len(catalog))
+    return out
+
+
+def course_summary(cfg, course: str, n_notes: int, n_total: int = 0) -> dict:
     """과목 한 줄 요약 — 형성평가·기출 문항 수, AI 문항이 있는 강 수, 풀이 기록 수."""
     from quiz_page import default_quiz_paths
     from study_gen import desk_dir
@@ -82,13 +109,14 @@ def course_summary(cfg, course: str, n_notes: int) -> dict:
         logs = sum(1 for _ in (desk / "풀이기록.jsonl").open(encoding="utf-8"))
     except OSError:
         logs = 0
-    return {"course": course, "notes": n_notes, "formative": formative,
+    return {"course": course, "notes": n_notes, "total": n_total, "formative": formative,
             "exam": exam, "ai": ai, "logs": logs,
             "built": (desk / "index.html").exists()}
 
 
 def summary_text(s: dict) -> str:
-    parts = [f"노트 {s['notes']}강"]
+    total = s.get("total") or 0
+    parts = [f"노트 {s['notes']}/{total}강" if total > s["notes"] else f"노트 {s['notes']}강"]
     if s["exam"]:
         parts.append(f"기출 {s['exam']}문항")
     parts.append(f"형성평가 {s['formative']}문항")
@@ -181,15 +209,15 @@ def build_desk_view(page=None) -> ft.Control:
         try:
             from config import load_config
             cfg = load_config()
-            courses = note_courses(cfg.summary_dir)
+            courses = desk_courses(cfg)
         except Exception as e:  # noqa: BLE001 - 설정 전
             return [ft.Text(f"설정을 먼저 마쳐 주세요 — {e}", color=ROSE)]
         if not courses:
-            return [ft.Text("예습노트가 있는 과목이 없습니다. 실행 탭에서 예습노트를 "
-                            "먼저 만들어 주세요.", color=MUTE)]
+            return [ft.Text("예습노트나 형성평가·강의록이 있는 과목이 없습니다. 실행 탭에서 "
+                            "요약을 먼저 돌려 주세요.", color=MUTE)]
         rows = []
         for course in sorted(courses):
-            s = course_summary(cfg, course, courses[course])
+            s = course_summary(cfg, course, *courses[course])
             rows.append(_row(s))
         return rows
 

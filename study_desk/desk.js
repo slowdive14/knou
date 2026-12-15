@@ -318,9 +318,9 @@ function lecLabel(l) { return el("span", { class: "lt" }, el("b", {}, l.lec + "�
 function viewConcept(app) {
   const rail = el("ul", { class: "lec-list" });
   for (const l of LECS) {
-    rail.append(el("li", {}, el("button", {
+    rail.append(el("li", { class: l.no_note ? "no-note" : null }, el("button", {
       "aria-current": String(l.lec === ui.lec), onclick: () => go("concept", { lec: l.lec }),
-    }, lecLabel(l), lectureMeter(l.lec))));
+    }, lecLabel(l), l.no_note ? el("span", { class: "muted small" }, "노트 아직 없음") : lectureMeter(l.lec))));
   }
   const l = LEC[ui.lec] || LECS[0];
   const body = el("div", { class: "scroll" });
@@ -329,7 +329,54 @@ function viewConcept(app) {
     el("section", { class: "pane" }, el("div", { class: "pane-head" }, "강의"), el("div", { class: "scroll", style: "padding:4px" }, rail)),
     el("section", { class: "pane" }, body)));
 }
+/* 노트가 아직 없는 강 — 형성평가는 풀 수 있고, 여기서 노트를 만들 수 있다 */
+let noteJob = { running: null, last: null };
+async function noteStatus() {
+  try { const r = await fetch("api/note", { cache: "no-store" }); if (r.ok) noteJob = await r.json(); } catch (e) { /* 파일로 연 경우 */ }
+  return noteJob;
+}
+let notePoll = null;
+function watchNote() {
+  if (notePoll) return;
+  notePoll = setInterval(async () => {
+    const before = noteJob.running;
+    await noteStatus();
+    if (noteJob.running == null) {
+      clearInterval(notePoll); notePoll = null;
+      if (before != null) {
+        toast(noteJob.last && noteJob.last.ok ? `${before}강 노트를 만들었습니다 — 새로고침하면 보입니다` : `${before}강 노트를 만들지 못했습니다(앱 기록을 확인하세요)`);
+        if (ui.view === "concept") render();
+      }
+    }
+  }, 20000);
+}
+async function makeNote(lec) {
+  if (!confirm(`${lec}강 예습 노트를 만들까요?\n강의록·음성을 받아 노트를 쓰고 화면을 캡처합니다(보통 10~20분, 그동안 앱에서 다른 실행은 하지 마세요). 끝나면 데스크가 다시 만들어집니다.`)) return;
+  try {
+    const r = await fetch("api/note", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lec }) });
+    const got = await r.json();
+    toast(got.started ? `${lec}강 노트를 만들기 시작했습니다` : (got.message || got.error || "시작하지 못했습니다"));
+  } catch (e) { toast("데스크 서버에 연결하지 못했습니다(앱의 데스크 메뉴에서 열어 주세요)"); }
+  await noteStatus();
+  if (noteJob.running != null) watchNote();
+  render();
+}
+function fillEmptyLecture(body, l) {
+  const nq = QS.filter(q => q.lec === l.lec).length;
+  const busy = noteJob.running;
+  body.append(el("div", { class: "lec-head" },
+      el("h1", {}, `${l.lec}강 ${l.title}`),
+      el("p", {}, `예습 노트가 아직 없습니다 · 문항 ${nq}개`)),
+    el("div", { class: "row no-print", style: "margin-top:8px" },
+      nq ? el("button", { onclick: () => startPractice({ lec: l.lec }) }, `이 강 문제 풀기 (${nq})`) : null,
+      el("button", { class: "primary", disabled: busy != null, onclick: () => makeNote(l.lec) },
+        busy === l.lec ? "노트 만드는 중…" : busy != null ? `${busy}강 노트 만드는 중…` : "이 강 노트 만들기")),
+    el("p", { class: "muted", style: "margin-top:14px" },
+      "노트가 생기면 개념 카드·헷갈리는 짝·한눈에 정리가 이 자리에 나오고, 형성평가 문항도 개념에 이어집니다. ",
+      "AI 문제는 노트를 만든 뒤 앱 데스크 메뉴의 [AI 문항 만들기] 로 만듭니다."));
+}
 function fillLecture(body, l) {
+  if (l.no_note) return fillEmptyLecture(body, l);
   const concepts = [], practice = [], explain = [];
   for (const g of l.groups) for (const c of g.items) (g.practice ? practice : g.explain ? explain : concepts).push(c);
   const nq = QS.filter(q => q.lec === l.lec).length;
@@ -972,6 +1019,7 @@ for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("c
   $("#built").textContent = D.built ? "만든 시각 " + D.built : "";
   await loadEvents();
   applyFixes();
+  if (store.mode === "server" && LECS.some(l => l.no_note)) { await noteStatus(); if (noteJob.running != null) watchNote(); }
   paintSaveMode();
   render();
 })();

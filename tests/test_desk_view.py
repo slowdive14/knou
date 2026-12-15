@@ -48,3 +48,30 @@ def test_open_twice_reuses_the_running_server(monkeypatch):
 
 def test_the_view_builds_without_a_page():
     assert dv.build_desk_view(None) is not None
+
+
+def test_summary_line_shows_how_many_lectures_have_notes():
+    s = {"notes": 1, "total": 15, "exam": 0, "formative": 0, "ai": 0, "logs": 0}
+    assert dv.summary_text(s).startswith("노트 1/15강 · ")
+
+
+def test_courses_without_notes_appear_when_they_have_material(tmp_path, monkeypatch):
+    import json
+
+    import quiz_page as qp
+
+    class _Cfg:
+        summary_dir = tmp_path / "notes"
+        base_dir = tmp_path
+        downloads_dir = tmp_path / "dl"
+    _Cfg.summary_dir.mkdir()
+    _Cfg.downloads_dir.mkdir()
+    monkeypatch.setattr(qp, "default_quiz_paths", lambda c: (tmp_path / "퀴즈", tmp_path / "q.html"))
+    (tmp_path / "퀴즈").mkdir()
+    (tmp_path / "lectures.json").write_text(json.dumps({"courses": [
+        {"name": "알고리즘", "lectures": [{"seq": i, "name": f"강{i}"} for i in range(1, 16)]},
+        {"name": "예방교육", "lectures": [{"seq": 1, "name": "교육"}]}]}, ensure_ascii=False),
+        encoding="utf-8")
+    (_Cfg.downloads_dir / "알고리즘_2강.pdf").write_bytes(b"%PDF")
+    got = dv.desk_courses(_Cfg)
+    assert got == {"알고리즘": (0, 15)}            # 자료가 없는 예방교육은 뺀다
