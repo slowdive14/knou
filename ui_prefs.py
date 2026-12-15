@@ -102,3 +102,19 @@ def keep_course(name: str, active=None) -> bool:
     """이 과목을 화면에 보일까 — 목록이 비었으면 모두, 아니면 목록에 있는 것만."""
     active = load_active_courses() if active is None else active
     return not active or str(name or "").strip() in active
+
+
+# ---- 브라우저 창 보이기 — 끄면 받기·모으기는 창 없이, 이수·캡처는 화면 밖 창으로 ----
+BROWSER_KEY = "browser_visible"
+
+
+def load_browser_visible(path=None) -> bool:
+    """브라우저 창을 화면에 띄울까(기본: 띄우지 않는다)."""
+    return bool(load_prefs(path or PREFS_PATH).get(BROWSER_KEY, False))
+
+
+def save_browser_visible(on: bool, path=None) -> bool:
+    path = path or PREFS_PATH
+    prefs = load_prefs(path)
+    prefs[BROWSER_KEY] = bool(on)
+    return save_prefs(prefs, path)

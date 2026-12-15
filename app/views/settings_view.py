@@ -113,6 +113,17 @@ def build_settings_view(env_path=ENV_PATH, show_message=None) -> ft.Control:
     active_row = ft.Row([active_tf, ft.OutlinedButton("과목 저장", icon=ft.Icons.FILTER_ALT,
                                                        on_click=on_save_active)])
 
+    def on_browser(e) -> None:
+        ui_prefs.save_browser_visible(bool(e.control.value))
+        _notify("브라우저 창을 화면에 띄웁니다 ✓" if e.control.value else
+                "브라우저 창을 띄우지 않습니다 ✓ (받기·모으기는 창 없이, 이수·캡처는 화면 밖 창)",
+                False)
+
+    browser_sw = ft.Switch(
+        label="브라우저 창 보이기", value=ui_prefs.load_browser_visible(), on_change=on_browser,
+        tooltip="끄면 받기·형성평가 모으기는 창 없이, 영상 이수·캡처는 모니터 밖 창으로 돕니다. "
+                "문제가 생기면 켜서 예전처럼 화면에서 보세요.")
+
     def on_make_shortcut(_=None) -> None:
         try:
             res = create_desktop_shortcut()
@@ -151,6 +162,7 @@ def build_settings_view(env_path=ENV_PATH, show_message=None) -> ft.Control:
             ft.Row([save_btn, shortcut_btn]),
             ft.Divider(),
             active_row,
+            browser_sw,
             banner,
         ],
         spacing=14,

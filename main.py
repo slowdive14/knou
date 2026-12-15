@@ -738,7 +738,9 @@ def _run(mode: str, course: str | None = None, seq=None,
 
     processed = skipped_lec = failed_lec = 0
     with sync_playwright() as p:
-        ctx = launch_context(p)
+        # 영상 이수·형성평가 풀이·요약(실습 화면 뽑기)·캡처는 진짜 창(화면 밖), 받기만이면 창 없이
+        ctx = launch_context(p, need_screen=any(
+            st in stages for st in ("watch", "exam", "summarize", "capture", "extra")))
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         try:
             ensure_logged_in(page, cfg)

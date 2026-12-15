@@ -190,38 +190,37 @@ class _Cfg:
     knou_pw = "pw-secret"
 
 
-def test_the_old_style_login_is_used_while_it_lasts():
+def test_the_new_id_login_is_used_first():
+    """학교가 (구)로그인을 '추후 종료' 라 했다 — 새 로그인(학생 → 아이디)을 먼저 쓴다."""
     page = _LoginPage(LEGACY_PAGE)
     way = auth.submit_login(page, _Cfg())
-    assert way.name == "(구)로그인"
-    assert page.picked[:2] == ["input[name=user_type][value=LEGACY]",
-                               "#legacy_tab_stu"]
-    assert page.filled == {"#username_legacy": "student01",
-                           "#password_legacy": "pw-secret"}
-    assert page.clicked == ["button[onclick*='actionLegacyLogin']"]
-
-
-def test_when_the_old_style_closes_the_id_login_is_used():
-    dom = {k: v for k, v in LEGACY_PAGE.items() if "legacy" not in k.lower()}
-    page = _LoginPage(dom)
-    way = auth.submit_login(page, _Cfg())
-    assert way.name == "아이디 로그인"
+    assert way.name == "새 로그인(아이디)"
     assert "#ucampus-tab_id" in page.picked
     assert page.filled == {"#username_id": "student01",
                            "#password": "pw-secret"}
     assert page.clicked == ["#btn_login"]
 
 
+def test_the_old_style_login_is_used_when_the_new_one_is_missing():
+    dom = {k: v for k, v in LEGACY_PAGE.items() if k not in ("#username_id", "#btn_login")}
+    page = _LoginPage(dom)
+    way = auth.submit_login(page, _Cfg())
+    assert way.name == "(구)로그인"
+    assert page.filled == {"#username_legacy": "student01",
+                           "#password_legacy": "pw-secret"}
+    assert page.clicked == ["button[onclick*='actionLegacyLogin']"]
+
+
 def test_a_way_whose_fields_never_show_is_skipped():
-    """(구)로그인 칸이 안 보이면 오래 기다리지 않고 아이디 로그인으로 간다."""
+    """새 로그인 칸이 안 보이면 오래 기다리지 않고 (구)로그인으로 간다."""
     page = _LoginPage(LEGACY_PAGE)
     saved = dict(REVEALS)
-    REVEALS["#legacy_tab_stu"] = ()
+    REVEALS["#ucampus-tab_id"] = ()
     try:
         way = auth.submit_login(page, _Cfg())
     finally:
         REVEALS.update(saved)
-    assert way.name == "아이디 로그인"
+    assert way.name == "(구)로그인"
 
 
 def test_the_page_before_the_change_still_works():
@@ -256,3 +255,17 @@ def test_coming_back_to_the_login_page_is_a_failure():
     with pytest.raises(auth.LoginFailed) as e:
         auth.ensure_logged_in(page, _Cfg())
     assert "아이디·비밀번호를 확인" in str(e.value)
+
+
+def test_fresh_login_keeps_remembered_browser_cookies():
+    """새 로그인의 '이 브라우저 기억' 쿠키까지 지우면 매번 추가 인증을 물었다."""
+    import auth
+    assert not auth.keep_cookie({"name": "JSESSIONID", "expires": -1})
+    assert not auth.keep_cookie({"name": "jvmssoToken", "expires": 2_000_000_000})
+    assert auth.keep_cookie({"name": "browserRemember", "expires": 2_000_000_000})
+
+
+def test_new_login_is_tried_first():
+    import auth
+    assert auth.LOGIN_WAYS[0].user == "#username_id"
+    assert [w.name for w in auth.LOGIN_WAYS][1] == "(구)로그인"

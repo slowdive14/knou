@@ -46,7 +46,8 @@ GROUP_EXAM = "기출 문제"
 GROUP_QUIZ = "강의 퀴즈"
 GROUP_NOTE = "예습 노트"
 GROUP_PLAN = "진도"
-GROUPS = (GROUP_EXAM, GROUP_QUIZ, GROUP_NOTE, GROUP_PLAN)
+GROUP_LOGIN = "로그인"
+GROUPS = (GROUP_LOGIN, GROUP_EXAM, GROUP_QUIZ, GROUP_NOTE, GROUP_PLAN)
 
 # 꼬리표 — 실행 전에 알아야 할 것
 TAG_AI = "AI 사용"
@@ -205,6 +206,13 @@ TOOLS: tuple = (
                  Field("seq", "차시", "text", "--seq", hint="비우면 전부"),
                  Field("dry", "어디가 비었는지만 보기", "check", "--dry-run")),
          tags=(TAG_LOGIN,)),
+    Tool("login_once", GROUP_LOGIN, "직접 로그인 한 번(추가 인증)",
+         when="자동 로그인이 '추가 인증을 요구합니다' 로 멈췄을 때 · 새 로그인 방식으로 "
+              "처음 바꾼 뒤",
+         does="브라우저 창을 띄워 아이디·비밀번호를 넣어 두고, 학교가 묻는 추가 인증은 "
+              "창에서 직접 합니다. '이 브라우저 기억'을 고르면 다음부터 앱의 자동 로그인이 "
+              "추가 인증 없이 됩니다. '나의 학습' 이 열리면 창이 저절로 닫힙니다.",
+         script="login_once.py", fields=(), tags=(TAG_LOGIN,)),
     Tool("harvest", GROUP_QUIZ, "모든 강의 형성평가 모으기",
          when="퀴즈 탭에 형성평가가 없는 강의가 있을 때 · 브라우저에서 직접 "
               "풀었거나 예전에 이수한 강의",

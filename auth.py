@@ -47,14 +47,17 @@ class LoginWay:
         return f"LoginWay({self.name})"
 
 
-# 앞의 것부터 시도한다. (구)로그인이 남아 있는 동안은 예전과 같은 서버 경로라
-# 추가 인증이 없다. 닫히면 새 아이디 로그인(학생 → 아이디 탭)으로 간다.
+# 앞의 것부터 시도한다. 새 로그인(학생 → 아이디 탭)을 먼저 쓴다 — (구)로그인은
+# 학교가 '과도기 한시 제공, 추후 종료' 라고 했다. 새 로그인은 처음 한 번 추가
+# 인증을 묻는데, login_once.py 로 사람이 한 번 끝내고 '이 브라우저 기억'을 고르면
+# 그 쿠키가 남아(drop_session_cookies) 다음부터 묻지 않는다.
+# 새 로그인 칸이 없는 화면이면 (구)로그인 → 예전 로그인 순으로 넘어간다.
 LOGIN_WAYS = (
+    LoginWay("새 로그인(아이디)", "#username_id", "#password", "#btn_login",
+             ("input[name=user_type][value=STUDENT]", "#ucampus-tab_id")),
     LoginWay("(구)로그인", "#username_legacy", "#password_legacy",
              "button[onclick*='actionLegacyLogin']",
              ("input[name=user_type][value=LEGACY]", "#legacy_tab_stu")),
-    LoginWay("아이디 로그인", "#username_id", "#password", "#btn_login",
-             ("input[name=user_type][value=STUDENT]", "#ucampus-tab_id")),
     LoginWay("예전 로그인", SEL_USERNAME, SEL_PASSWORD, SEL_LOGIN_BTN),
 )
 
@@ -115,10 +118,7 @@ def ensure_logged_in(page, cfg, timeout_ms: int = 30000,
        강제한다(자동 로그인은 수초면 끝나고 훨씬 안정적). 재사용을 원하면 False.
     """
     if force_fresh:
-        try:
-            page.context.clear_cookies()
-        except Exception:
-            pass
+        drop_session_cookies(page.context)
 
     page.goto(MY_STUDY_URL, wait_until="domcontentloaded", timeout=timeout_ms)
 
@@ -152,8 +152,38 @@ def ensure_logged_in(page, cfg, timeout_ms: int = 30000,
 
 
 EXTRA_AUTH_NOTE = ("학교가 아이디·비밀번호 다음에 추가 인증(이메일·앱 인증번호)을 "
-                   "요구합니다. 앱이 대신 넘길 수 없습니다 — 브라우저에서 한 번 "
-                   "직접 로그인해 주세요.")
+                   "요구합니다. 앱이 대신 넘길 수 없습니다 — 도구 탭의 [직접 로그인 한 번] "
+                   "(login_once.py)으로 브라우저 창에서 한 번 로그인하고 '이 브라우저 기억'을 "
+                   "골라 주세요. 그다음부터는 자동 로그인이 추가 인증 없이 됩니다.")
+
+# 세션 쿠키 이름 — 단일 세션이라 남은 것을 다시 쓰면 앞 세션이 끊긴다
+_SESSION_COOKIE_RE = re.compile(r"JSESSIONID|jvmsso|SSO|session", re.IGNORECASE)
+
+
+def keep_cookie(c: dict) -> bool:
+    """새로 로그인하기 전에 남겨 둘 쿠키인가(순수).
+
+    접속 세션 쿠키(만료 없음·세션 이름)는 지운다 — 남은 세션을 다시 쓰면 학습
+    페이지가 스스로 닫혔다. 만료일이 있는 쿠키(새 로그인의 '이 브라우저 기억'
+    등)는 남긴다 — 다 지우면 새 로그인 방식이 매번 추가 인증을 물었다.
+    """
+    expires = c.get("expires", -1)
+    return expires is not None and expires > 0 and \
+        not _SESSION_COOKIE_RE.search(str(c.get("name") or ""))
+
+
+def drop_session_cookies(ctx) -> None:
+    """세션 쿠키만 지우고 오래가는 쿠키는 다시 넣는다(실패해도 넘어간다)."""
+    try:
+        keep = [c for c in ctx.cookies() if keep_cookie(c)]
+        ctx.clear_cookies()
+        if keep:
+            ctx.add_cookies(keep)
+    except Exception:  # noqa: BLE001
+        try:
+            ctx.clear_cookies()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _exists(page, selector) -> bool:

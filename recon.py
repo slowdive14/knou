@@ -206,26 +206,61 @@ def clean_profile_locks(auth_dir: Path) -> None:
             pass
 
 
-def launch_context(p):
+# 브라우저 창을 어떻게 띄우나 — 설정의 '브라우저 창 보이기'(ui_prefs) 가 꺼져 있으면
+#   need_screen=False(받기·형성평가 모으기·목록) → 창 없이(headless)
+#   need_screen=True (영상 이수·화면 캡처)       → 진짜 창을 모니터 밖에(사이트에는 보통 창)
+# 켜져 있으면 예전처럼 화면에 띄운다.
+WINDOW_MODES = ("visible", "offscreen", "headless")
+OFFSCREEN_POS = "--window-position=-3000,-3000"
+
+
+def window_mode(need_screen: bool, visible: bool | None = None) -> str:
+    """이번 실행의 창 모드(순수)."""
+    if visible is None:
+        try:
+            import ui_prefs
+            visible = ui_prefs.load_browser_visible()
+        except Exception:  # noqa: BLE001 - 설정을 못 읽으면 예전처럼 보인다
+            visible = True
+    if visible:
+        return "visible"
+    return "offscreen" if need_screen else "headless"
+
+
+def launch_args(mode: str) -> dict:
+    """창 모드 → launch_persistent_context 의 창 관련 인자(순수)."""
+    base = [
+        # 사이트가 '자동화 브라우저'를 감지해 영상 재생을 막는 것 방지
+        "--disable-blink-features=AutomationControlled",
+        # 자동 재생 허용
+        "--autoplay-policy=no-user-gesture-required",
+    ]
+    if mode == "headless":
+        return {"headless": True, "args": base,
+                "viewport": {"width": 1600, "height": 1000}}
+    if mode == "offscreen":
+        return {"headless": False, "no_viewport": True,
+                "args": base + [OFFSCREEN_POS, "--window-size=1600,1000"]}
+    return {"headless": False, "no_viewport": True,
+            "args": ["--start-maximized"] + base}
+
+
+def launch_context(p, need_screen: bool = True, mode: str | None = None):
     """진짜 Chrome/Edge를 우선 사용한다 (동영상 코덱 포함).
 
     내장 Chromium은 H.264/AAC 코덱이 없어 강의 영상이 재생 안 됨.
     chrome → msedge → 내장 Chromium 순으로 시도.
+    need_screen: 영상 재생·화면 캡처처럼 진짜 창이 있어야 하는 작업인가(window_mode).
     """
+    mode = mode or window_mode(need_screen)
     common = dict(
         user_data_dir=str(AUTH_DIR),
-        headless=False,
-        args=[
-            "--start-maximized",
-            # 사이트가 '자동화 브라우저'를 감지해 영상 재생을 막는 것 방지
-            "--disable-blink-features=AutomationControlled",
-            # 자동 재생 허용
-            "--autoplay-policy=no-user-gesture-required",
-        ],
-        no_viewport=True,
+        **launch_args(mode),
         # 참고: chromium_sandbox=True 로 켜면 이 시스템에선 크롬이 뜨자마자 종료됨 →
         #       기본값(False) 사용. 상단 '--no-sandbox' 경고 띠는 무해하니 무시.
     )
+    print({"visible": "🪟 브라우저 창: 보이기", "offscreen": "🪟 브라우저 창: 화면 밖(안 보임)",
+           "headless": "🪟 브라우저 창: 없음(뒤에서 실행)"}[mode])
     clean_profile_locks(AUTH_DIR)
     last_err = None
     for channel in ("chrome", "msedge", None):
