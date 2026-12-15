@@ -34,6 +34,7 @@ PORTS = range(8770, 8800)
 # 과목 → {"proc": Popen, "port": int} — 화면을 다시 만들어도 남아 있어야 한다
 RUNNING: dict = {}
 MAKING: dict = {}          # 과목 → Popen (AI 문항 만드는 중)
+STATUS: dict = {}          # 과목 → 지금 화면의 상태 글(진행 표시를 여기에 쓴다)
 
 _NOTE_RE = re.compile(r"^(.+?)\s+(\d{1,2})강\s*[-–—]")
 
@@ -124,6 +125,32 @@ def summary_text(s: dict) -> str:
     if s["logs"]:
         parts.append(f"풀이 기록 {s['logs']}건")
     return " · ".join(parts)
+
+
+def gen_log(course: str) -> Path:
+    """AI 문항 만들기 진행 기록 파일."""
+    return PROJECT_ROOT / "logs" / f"desk_gen_{course}.log"
+
+
+def last_progress(path) -> str:
+    """진행 기록의 마지막 의미 있는 줄(없으면 "")."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        t = line.strip()
+        if t and not t.startswith(("G:\\", "C:\\")):
+            return t[:140]
+    return ""
+
+
+def console_python() -> str:
+    """기록을 받으려면 콘솔 파이썬(python.exe) — pythonw 는 출력을 버린다."""
+    exe = Path(_python())
+    if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").exists():
+        return str(exe.parent / "python.exe")
+    return str(exe)
 
 
 def free_port(used=()) -> int | None:
@@ -227,8 +254,10 @@ def build_desk_view(page=None) -> ft.Control:
         if is_running(course):
             status.value = f"열려 있음 · {url_of(RUNNING[course]['port'])}"
         if course in MAKING and MAKING[course].poll() is None:
-            status.value = "AI 문항을 만드는 중… (몇 분)"
+            status.value = "AI 문항을 만드는 중… · " + (last_progress(gen_log(course)) or "시작하는 중…")
             status.color = APRI
+        # 화면을 다시 그려도 진행 표시가 새 줄에 이어지게 — 지켜보는 쪽은 이 표를 본다
+        STATUS[course] = status
 
         def on_open(_):
             try:
@@ -252,25 +281,53 @@ def build_desk_view(page=None) -> ft.Control:
             _update()
 
         def on_make(_):
+            import os
+            import subprocess
+            import time
+
             from proc_util import popen_hidden
             if course in MAKING and MAKING[course].poll() is None:
                 return
-            proc = popen_hidden([_python(), str(DESK_PY), "build", "--gen",
-                                 "--course", course], cwd=str(PROJECT_ROOT))
+            log = gen_log(course)
+            log.parent.mkdir(parents=True, exist_ok=True)
+            out = log.open("w", encoding="utf-8")
+            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+            proc = popen_hidden([console_python(), "-u", str(DESK_PY), "build", "--gen",
+                                 "--course", course], cwd=str(PROJECT_ROOT),
+                                stdout=out, stderr=subprocess.STDOUT, env=env)
             MAKING[course] = proc
-            status.value = "AI 문항을 만드는 중… (강마다 1~2분, 다른 화면에 가 있어도 계속)"
+            started = time.time()
+            status.value = "AI 문항을 만드는 중… (노트가 있는 강마다 1~2분, 다른 화면에 가 있어도 계속)"
             status.color = APRI
             make_btn.disabled = True
+            log_btn.visible = True
             _update()
 
-            def wait():
-                code = proc.wait()
-                status.value = ("다 만들었습니다 — [열기]로 확인하세요" if code == 0
-                                else f"만들다 멈췄습니다(종료 코드 {code})")
-                status.color = MINT if code == 0 else ROSE
+            def watch():
+                # 진행 기록의 마지막 줄을 몇 초마다 보여 준다 — 멈춘 것인지 도는 것인지 알 수 있게
+                while proc.poll() is None:
+                    mins = int((time.time() - started) // 60)
+                    last = last_progress(log) or "시작하는 중…"
+                    STATUS.get(course, status).value = f"AI 문항을 만드는 중… {mins}분째 · {last}"
+                    _update()
+                    time.sleep(3)
+                out.close()
+                code = proc.returncode
+                last = last_progress(log)
+                st = STATUS.get(course, status)
+                st.value = (f"다 만들었습니다 — [열기]로 확인하세요 · {last}" if code == 0
+                            else f"만들다 멈췄습니다(종료 코드 {code}) · {last}")
+                st.color = MINT if code == 0 else ROSE
                 make_btn.disabled = False
                 _update()
-            threading.Thread(target=wait, daemon=True).start()
+            threading.Thread(target=watch, daemon=True).start()
+
+        def on_log(_):
+            import os
+            try:
+                os.startfile(str(gen_log(course)))      # noqa: S606 - 사용자가 누른 기록 열기
+            except OSError:
+                pass
 
         open_btn = ft.FilledButton("열기", icon=ft.Icons.OPEN_IN_BROWSER,
                                    on_click=on_open,
@@ -282,6 +339,9 @@ def build_desk_view(page=None) -> ft.Control:
             tooltip="헷갈리는 짝 대조표와 연습 문항을 만듭니다(아직 없는 강만). "
                     "코드 문항은 실제로 돌려 확인한 것만 남깁니다.",
             disabled=course in MAKING and MAKING[course].poll() is None)
+        log_btn = ft.TextButton("진행 기록", icon=ft.Icons.RECEIPT_LONG, on_click=on_log,
+                                tooltip="AI 문항 만들기에서 무엇을 하고 있는지(했는지) 기록 파일로 봅니다",
+                                visible=gen_log(course).exists())
         return ft.Container(
             padding=ft.Padding(16, 12, 16, 12),
             border_radius=12,
@@ -292,7 +352,7 @@ def build_desk_view(page=None) -> ft.Control:
                         ft.Text(course, size=16, weight=ft.FontWeight.BOLD),
                         ft.Text(summary_text(s), size=12, color=MUTE),
                     ], spacing=2, expand=True),
-                    open_btn, close_btn, make_btn,
+                    open_btn, close_btn, make_btn, log_btn,
                 ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 status,
             ], spacing=4))

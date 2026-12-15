@@ -75,3 +75,10 @@ def test_courses_without_notes_appear_when_they_have_material(tmp_path, monkeypa
     (_Cfg.downloads_dir / "알고리즘_2강.pdf").write_bytes(b"%PDF")
     got = dv.desk_courses(_Cfg)
     assert got == {"알고리즘": (0, 15)}            # 자료가 없는 예방교육은 뺀다
+
+
+def test_last_progress_line_is_shown(tmp_path):
+    log = tmp_path / "g.log"
+    assert dv.last_progress(log) == ""
+    log.write_text("■ 1강 알고리즘 소개 — 만드는 중…\n   1강: 문항 10개(코드 3)\n\n", encoding="utf-8")
+    assert dv.last_progress(log) == "1강: 문항 10개(코드 3)"
