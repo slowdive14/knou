@@ -389,7 +389,11 @@ def build_status_view(page=None, on_open_quiz=None, on_open_pdf=None,
                                          color=ft.Colors.RED))
             _safe_update()
             return
-        courses = collect_status(cfg, snapshot_path, state_path)
+        from ui_prefs import keep_course, load_active_courses
+        active = load_active_courses()
+        # 지금 듣는 과목만(설정 화면에서 고른다 — 비어 있으면 모두)
+        courses = [c for c in collect_status(cfg, snapshot_path, state_path)
+                   if keep_course(c.get("course"), active)]
         state["courses"] = courses
         sub.value = summary_text(courses)
         gen = snapshot_time(snapshot_path)

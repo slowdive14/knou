@@ -148,6 +148,12 @@ def build_plan_view(page=None, plan_path=None, today=None,
 
     # order: 카드 순서 — 화면을 열 때 '오래 손 놓은 순' 으로 한 번 정한다.
     st = {"plan": sp.load_plan(plan_path) if plan_path else {}, "order": None}
+    # 지금 듣는 과목만 카드로(본 기록은 지우지 않는다 — 과목 목록만 거른다)
+    from ui_prefs import keep_course, load_active_courses
+    _active = load_active_courses()
+    if st["plan"].get("courses"):
+        st["plan"] = dict(st["plan"], courses=[c for c in st["plan"]["courses"]
+                                              if keep_course(c.get("course"), _active)])
 
     title = ft.Text("진도 트래커", size=26, weight=ft.FontWeight.BOLD)
     sub = ft.Text("", size=13, color=MUTE)
@@ -320,7 +326,8 @@ def build_plan_view(page=None, plan_path=None, today=None,
 
     def on_load_courses(_e):
         """[과목 불러오기] — 강의 목록에서 과목과 강의 수를 집어 온다."""
-        courses = sp.courses_from_lectures(snapshot_path, skip=SKIP)
+        courses = [c for c in sp.courses_from_lectures(snapshot_path, skip=SKIP)
+                   if keep_course(c["course"], load_active_courses())]
         if not courses:
             sub.value = "강의 목록(lectures.json)이 없습니다. [실행] 에서 한 번 훑어 주세요."
             _safe_update()

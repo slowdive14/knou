@@ -93,3 +93,14 @@ def test_prefs_file_has_no_secrets(tmp_path):
     save_theme("dark", p)
     text = p.read_text(encoding="utf-8")
     assert "KNOU_PW" not in text and "GEMINI_API_KEY" not in text
+
+
+def test_active_courses_filter_screens(tmp_path):
+    import ui_prefs
+    p = tmp_path / "ui_prefs.json"
+    assert ui_prefs.load_active_courses(p) == []
+    assert ui_prefs.keep_course("자료구조", [])                       # 비어 있으면 모두
+    ui_prefs.save_active_courses(ui_prefs.parse_courses("알고리즘, \n운영체제 "), p)
+    assert ui_prefs.load_active_courses(p) == ["알고리즘", "운영체제"]
+    act = ui_prefs.load_active_courses(p)
+    assert ui_prefs.keep_course("알고리즘", act) and not ui_prefs.keep_course("자료구조", act)

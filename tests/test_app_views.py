@@ -38,7 +38,9 @@ def _textfields(control):
 def test_settings_view_builds_six_fields(tmp_path):
     view = build_settings_view(tmp_path / ".env")
     tfs = _textfields(view)
-    assert len(tfs) == 6
+    # .env 칸 6개 + '지금 듣는 과목'(화면 취향, ui_prefs.json)
+    assert len(tfs) == 7
+    assert sum(1 for t in tfs if "지금 듣는 과목" in (t.label or "")) == 1
 
 
 def test_settings_view_secret_fields_are_password(tmp_path):

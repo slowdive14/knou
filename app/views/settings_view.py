@@ -97,6 +97,22 @@ def build_settings_view(env_path=ENV_PATH, show_message=None) -> ft.Control:
 
     save_btn = ft.FilledButton("저장", icon=ft.Icons.SAVE, on_click=on_save)
 
+    # 지금 듣는 과목 — 현황·진도·퀴즈에 이 과목만(비우면 모두). 화면 취향이라 ui_prefs.json 에
+    import ui_prefs
+    active_tf = ft.TextField(
+        label="지금 듣는 과목 (쉼표로 구분 · 비우면 모든 과목)",
+        value=", ".join(ui_prefs.load_active_courses()), width=520,
+        tooltip="현황·진도·퀴즈 화면에 이 과목만 보입니다. 학기가 바뀌면 고쳐 주세요.")
+
+    def on_save_active(_=None) -> None:
+        names = ui_prefs.parse_courses(active_tf.value)
+        ui_prefs.save_active_courses(names)
+        _notify(("지금 듣는 과목: " + ", ".join(names) if names else "모든 과목을 보입니다")
+                + " ✓ (현황·진도·퀴즈 탭을 다시 열면 반영)", False)
+
+    active_row = ft.Row([active_tf, ft.OutlinedButton("과목 저장", icon=ft.Icons.FILTER_ALT,
+                                                       on_click=on_save_active)])
+
     def on_make_shortcut(_=None) -> None:
         try:
             res = create_desktop_shortcut()
@@ -133,6 +149,8 @@ def build_settings_view(env_path=ENV_PATH, show_message=None) -> ft.Control:
             ft.Divider(),
             *field_rows,
             ft.Row([save_btn, shortcut_btn]),
+            ft.Divider(),
+            active_row,
             banner,
         ],
         spacing=14,

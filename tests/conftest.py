@@ -20,3 +20,13 @@ def _model_limits_in_tmp(tmp_path, monkeypatch):
     import summarize
     monkeypatch.setattr(summarize, "LIMITS_PATH",
                         tmp_path / "model_limits.json")
+
+
+@pytest.fixture(autouse=True)
+def _ui_prefs_in_tmp(tmp_path, monkeypatch):
+    """화면 취향(ui_prefs.json — '지금 듣는 과목' 등)도 임시 파일로.
+
+    진짜 파일에 '알고리즘' 만 적혀 있으면 퀴즈·현황 테스트의 과목이 모두 걸러진다.
+    """
+    import ui_prefs
+    monkeypatch.setattr(ui_prefs, "PREFS_PATH", tmp_path / "ui_prefs.json")

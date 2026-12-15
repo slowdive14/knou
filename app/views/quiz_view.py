@@ -383,6 +383,13 @@ def option_tone(sel, no, answer_no, answer_nos=None) -> str:
 # ---------------------------------------------------------------------------
 # 화면 (Flet — 수동 스모크)
 # ---------------------------------------------------------------------------
+def _active_banks(banks) -> list:
+    """지금 듣는 과목의 은행만(설정 화면에서 고른다 — 비어 있으면 모두)."""
+    from ui_prefs import keep_course, load_active_courses
+    active = load_active_courses()
+    return [b for b in banks if keep_course(b.get("course"), active)]
+
+
 def build_quiz_view(page=None, quiz_dir=None, initial=None,
                     exam_dir=None) -> ft.Control:
     """퀴즈 화면. initial=(과목, 차시) 를 주면 그 강의부터 연다.
@@ -400,7 +407,7 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
         except Exception:  # noqa: BLE001 - 설정 전이면 빈 화면으로
             quiz_dir = None
 
-    banks = collect_banks(quiz_dir) if quiz_dir else []
+    banks = _active_banks(collect_banks(quiz_dir)) if quiz_dir else []
     # 풀이 기록은 **파일에 남긴다** — 예전에는 화면 메모리에만 있어서 앱을 끄면
     # 무엇을 틀렸는지 사라졌고, 그래서 '틀린 것부터 다시' 가 불가능했다.
     prog_path = qp.progress_path(quiz_dir) if quiz_dir else None
@@ -658,7 +665,7 @@ def build_quiz_view(page=None, quiz_dir=None, initial=None,
         밖에서(명령줄로) 담은 기출도 앱을 끄지 않고 바로 보이게 한다.
         """
         before = {bank_title(b) for b in banks}
-        banks[:] = collect_banks(quiz_dir) if quiz_dir else []
+        banks[:] = _active_banks(collect_banks(quiz_dir)) if quiz_dir else []
         picker.options = [ft.DropdownOption(key=str(i), text=bank_title(b))
                           for i, b in enumerate(banks)]
         st["idx"] = min(st["idx"], max(0, len(banks) - 1)) if keep else 0

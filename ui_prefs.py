@@ -73,3 +73,32 @@ def save_theme(value: str, path=PREFS_PATH) -> bool:
     prefs = load_prefs(path)
     prefs["theme"] = value
     return save_prefs(prefs, path)
+
+
+# ---- 지금 듣는 과목 — 현황·진도·퀴즈 화면에 이 과목만 보인다 ----------------
+ACTIVE_KEY = "active_courses"
+
+
+def load_active_courses(path=None) -> list:
+    """지금 듣는 과목 목록(비어 있으면 모든 과목을 보인다)."""
+    got = load_prefs(path or PREFS_PATH).get(ACTIVE_KEY)
+    return [str(x).strip() for x in got if str(x).strip()] if isinstance(got, list) else []
+
+
+def save_active_courses(names, path=None) -> bool:
+    path = path or PREFS_PATH
+    prefs = load_prefs(path)
+    prefs[ACTIVE_KEY] = [str(x).strip() for x in (names or []) if str(x).strip()]
+    return save_prefs(prefs, path)
+
+
+def parse_courses(text: str) -> list:
+    """'알고리즘, 운영체제' → ['알고리즘', '운영체제'] (쉼표·줄바꿈으로 나눔)."""
+    import re
+    return [t.strip() for t in re.split(r"[,\n]", str(text or "")) if t.strip()]
+
+
+def keep_course(name: str, active=None) -> bool:
+    """이 과목을 화면에 보일까 — 목록이 비었으면 모두, 아니면 목록에 있는 것만."""
+    active = load_active_courses() if active is None else active
+    return not active or str(name or "").strip() in active
