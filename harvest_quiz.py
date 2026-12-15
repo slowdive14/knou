@@ -139,11 +139,15 @@ def save_none(quiz_dir, data: dict) -> None:
 def missing_lectures(cfg, pairs, none: dict, now: float) -> list:
     """형성평가가 퀴즈에 없는 (과목, 강의) — 최근에 '없음' 을 확인한 강의는 뺀다."""
     import knouon
+    from ui_prefs import keep_course, load_active_courses
 
+    active = load_active_courses()      # 설정의 '지금 듣는 과목'(비우면 모두)
     out = []
     for course, lec in pairs:
         if knouon.is_knouon_course(course):
             continue                    # 다른 학습 사이트 — 학습 페이지가 다르다
+        if not keep_course(course, active):
+            continue                    # 끝난 학기 과목 — 새 학기 퀴즈 폴더에 다시 담지 않는다
         if has_formative(cfg, course, lec.seq):
             continue
         seen = none.get(lecture_tag(course, lec.seq))
