@@ -154,6 +154,20 @@ def build_plan_view(page=None, plan_path=None, today=None,
     if st["plan"].get("courses"):
         st["plan"] = dict(st["plan"], courses=[c for c in st["plan"]["courses"]
                                               if keep_course(c.get("course"), _active)])
+    # 지금 듣는 과목인데 계획에 없으면(새 학기) 강의 목록에서 자동으로 넣는다 —
+    # 거르고 나니 진도 탭이 텅 비었다(사용자 불편)
+    if _active:
+        have = {c.get("course") for c in st["plan"].get("courses") or []}
+        add = [c for c in sp.courses_from_lectures(snapshot_path, skip=SKIP)
+               if c["course"] in _active and c["course"] not in have]
+        if add:
+            base = st["plan"] if st["plan"].get("courses") is not None and st["plan"] else sp.make_plan(add)
+            st["plan"] = dict(base, courses=list(base.get("courses") or []) +
+                              [c for c in add if c["course"] not in
+                               {x.get("course") for x in base.get("courses") or []}])
+            st["plan"].setdefault("goal", sp.DEFAULT_GOAL)
+            if plan_path:
+                sp.save_plan(plan_path, st["plan"])
 
     title = ft.Text("진도 트래커", size=26, weight=ft.FontWeight.BOLD)
     sub = ft.Text("", size=13, color=MUTE)

@@ -71,8 +71,10 @@ def desk_courses(cfg) -> dict:
         names |= {str(c.get("name") or "") for c in snap.get("courses") or []}
     except (OSError, ValueError, TypeError, AttributeError):
         pass
+    from ui_prefs import keep_course, load_active_courses
+    active = load_active_courses()          # 설정의 '지금 듣는 과목'(비우면 모두)
     out = {}
-    for course in sorted(n for n in names if n):
+    for course in sorted(n for n in names if n and keep_course(n, active)):
         catalog = course_catalog(cfg, course)
         if not notes.get(course):
             # 노트도 문항도 강의록도 없는 과목(교양 교육 등)은 뺀다
