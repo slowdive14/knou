@@ -98,7 +98,11 @@ def _seq_in_name(display_nm: str, seq: int) -> bool:
     if display_nm.startswith(f"{seq:02d}-"):
         return True
     # 앞에 숫자가 붙지 않은 'N강'(0패딩 허용). '_14강','(14강' 등 모두 허용.
-    return re.search(rf"(?<!\d)0*{seq}강(?![0-9])", display_nm) is not None
+    # 'N주차'·'제N강'·'N차시' 도 같은 뜻으로 본다(과목마다 이름 짓는 법이 다르다).
+    if re.search(rf"(?<!\d)0*{seq}\s*(?:강|주차|차시)(?![0-9])", display_nm):
+        return True
+    # 'NN_…'·'NN.…'·'N-…' 처럼 이름 맨 앞의 번호
+    return re.match(rf"0*{seq}(?:[_.\-\s]|$)(?!\d)", display_nm) is not None
 
 
 def _pdf_pref_score(display_nm: str) -> int:
@@ -124,11 +128,18 @@ def match_pdf_post(posts, seq: int, category: str = "강의자료") -> dict | No
     반환: {"bdotNo","title","save_nm","display_nm","ext"} 또는 None.
     """
     candidates: list[tuple[int, dict]] = []
+    # 분류가 '강의자료' 인 글이 하나도 없는 과목(알고리즘 등)은 분류를 보지 않는다
+    any_cat = not any((p.get("sbjtBdotClcd") or "") == category for p in posts or [])
     for p in posts or []:
-        if (p.get("sbjtBdotClcd") or "") != category:
+        if not any_cat and (p.get("sbjtBdotClcd") or "") != category:
             continue
-        for display_nm, save_nm in _split_files(p):
-            if not _seq_in_name(display_nm, seq):
+        title = p.get("sbjtNotcTitNm") or ""
+        files = _split_files(p)
+        for display_nm, save_nm in files:
+            # 첨부 이름에 차시가 없으면 글 제목으로 본다(첨부가 PDF 하나뿐일 때만)
+            by_title = (len(files) == 1 and _ext_of(display_nm) == "pdf"
+                        and _seq_in_name(title, seq))
+            if not (_seq_in_name(display_nm, seq) or by_title):
                 continue
             candidates.append((_pdf_pref_score(display_nm), {
                 "bdotNo": p.get("bdotNo"),
@@ -284,7 +295,12 @@ def download_lecture(ctx, page, lec, subject: str, posts=None,
             out["pdf"] = download_url(ctx, url, pdf_path)
             log(download_result_text("강의록", out["pdf"]))
     else:
-        log(f"PDF 매칭 글 없음(seq={lec.seq})")
+        log(f"PDF 매칭 글 없음(seq={lec.seq}) — 강의자료실 글 {len(posts or [])}개")
+        # 무엇이 있었는지 남긴다 — 이름 짓는 법이 다른 과목을 고칠 수 있게(앞 10개)
+        for p in (posts or [])[:10]:
+            names = [d for d, _s in _split_files(p)]
+            log(f"   · [{p.get('sbjtBdotClcd') or ''}] {(p.get('sbjtNotcTitNm') or '')[:40]}"
+                f" — 첨부: {', '.join(names)[:120] or '없음'}")
 
     return out
 

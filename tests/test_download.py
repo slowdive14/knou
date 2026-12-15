@@ -171,3 +171,15 @@ def test_unknown_failure_still_says_it_failed():
 def test_empty_result_does_not_crash():
     assert "실패" in download_result_text("강의록", {})
     assert "실패" in download_result_text("강의록", None)
+
+
+def test_other_naming_styles_and_title_fallback():
+    """알고리즘처럼 이름 짓는 법이 다른 과목 — 'N주차', 'NN_', 분류가 다른 글, 글 제목."""
+    from download import _seq_in_name, match_pdf_post
+    assert _seq_in_name("1주차 강의록.pdf", 1) and _seq_in_name("01_소개.pdf", 1)
+    assert not _seq_in_name("11주차.pdf", 1) and not _seq_in_name("12_x.pdf", 1)
+    posts = [{"sbjtBdotClcd": "자료실", "sbjtNotcTitNm": "1강 강의자료",
+              "apndFileNm": "algorithm_intro.pdf", "apndFileSaveNm": "abc"}]
+    got = match_pdf_post(posts, 1)
+    assert got and got["save_nm"] == "abc"
+    assert match_pdf_post(posts, 2) is None
