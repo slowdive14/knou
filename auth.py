@@ -133,10 +133,12 @@ def ensure_logged_in(page, cfg, timeout_ms: int = 30000,
 
     way = submit_login(page, cfg, timeout_ms)
 
+    # 새 로그인은 추가 인증 창을 띄울 수 있다 — 늦게 뜨니 잠깐 지켜보고, 뜨면 사람을 기다린다
+    wait_extra_auth(page)
     # 로그인 후 보호 페이지로 한 번 더 이동해 상태 확정
+    page.goto(MY_STUDY_URL, wait_until="domcontentloaded", timeout=timeout_ms)
     if extra_auth_shown(page):
         raise LoginFailed(EXTRA_AUTH_NOTE)
-    page.goto(MY_STUDY_URL, wait_until="domcontentloaded", timeout=timeout_ms)
     ok = _current_state(page)
     if ok:
         print(f"✅ 자동 로그인 성공({way.name})")
@@ -202,8 +204,55 @@ def _visible(page, selector) -> bool:
 
 
 def extra_auth_shown(page) -> bool:
-    """아이디·비밀번호 다음 단계(인증번호 등)가 화면에 떠 있는가."""
-    return any(_visible(page, s) for s in EXTRA_AUTH_SELECTORS)
+    """아이디·비밀번호 다음 단계(인증번호 등)가 화면에 떠 있는가.
+
+    칸 이름이 바뀌어도 알아보게 '추가 인증' 제목 글자도 본다(실측: 새 로그인 뒤
+    '추가 인증' 창이 떴는데 칸으로는 못 알아봐 로그인된 줄 알고 넘어갔다).
+    """
+    if any(_visible(page, s) for s in EXTRA_AUTH_SELECTORS):
+        return True
+    try:
+        return page.get_by_text("추가 인증", exact=True).first.is_visible()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+EXTRA_AUTH_WAIT = 300          # 사람이 추가 인증을 끝내기를 기다리는 시간(초)
+EXTRA_AUTH_APPEAR = 8.0        # 제출 뒤 추가 인증 창이 뜨는지 지켜보는 시간(초)
+
+
+def wait_extra_auth(page, after_submit: float | None = None) -> bool:
+    """제출 뒤 추가 인증 창이 뜨는지 잠깐 지켜보고, 뜨면 사람이 끝내기를 기다린다.
+
+    → 추가 인증을 거쳤는가. 창 없이(headless) 돌면 사람이 할 수 없으니 바로 실패.
+    화면 밖 창이면 화면 안으로 꺼내 보인다.
+    """
+    import time
+
+    import recon
+    end = time.time() + (EXTRA_AUTH_APPEAR if after_submit is None else after_submit)
+    while time.time() < end and not extra_auth_shown(page):
+        page.wait_for_timeout(500)
+    if not extra_auth_shown(page):
+        return False
+    if recon.LAST_MODE == "headless":
+        raise LoginFailed(EXTRA_AUTH_NOTE)
+    if recon.LAST_MODE == "offscreen":
+        recon.show_window(page)
+    print("🔐 추가 인증 창이 떴습니다 — 브라우저 창에서 인증번호를 받아 넣고 [인증 확인]을 "
+          "눌러 주세요. '이 브라우저에서 추가 인증 사용 안함' 을 켜 두면 6개월 동안 묻지 "
+          f"않습니다. (최대 {EXTRA_AUTH_WAIT // 60}분 기다립니다)")
+    end = time.time() + EXTRA_AUTH_WAIT
+    while time.time() < end:
+        page.wait_for_timeout(1500)
+        try:
+            if not extra_auth_shown(page):
+                print("✅ 추가 인증을 마쳤습니다")
+                page.wait_for_timeout(1500)
+                return True
+        except Exception:  # noqa: BLE001 - 페이지가 넘어가는 중
+            return True
+    raise LoginFailed("추가 인증을 기다리다 시간이 지났습니다 — 다시 실행해 주세요.")
 
 
 def present(page, way) -> bool:

@@ -30,3 +30,11 @@ def _ui_prefs_in_tmp(tmp_path, monkeypatch):
     """
     import ui_prefs
     monkeypatch.setattr(ui_prefs, "PREFS_PATH", tmp_path / "ui_prefs.json")
+
+
+@pytest.fixture(autouse=True)
+def _no_waiting_for_extra_auth(monkeypatch):
+    """가짜 로그인 페이지로 추가 인증 창을 몇 분씩 기다리지 않게."""
+    import auth
+    monkeypatch.setattr(auth, "EXTRA_AUTH_APPEAR", 0.0)
+    monkeypatch.setattr(auth, "EXTRA_AUTH_WAIT", 0.2)

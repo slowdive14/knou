@@ -212,6 +212,20 @@ def clean_profile_locks(auth_dir: Path) -> None:
 # 켜져 있으면 예전처럼 화면에 띄운다.
 WINDOW_MODES = ("visible", "offscreen", "headless")
 OFFSCREEN_POS = "--window-position=-3000,-3000"
+LAST_MODE = "visible"          # 마지막으로 띄운 창 모드 — 추가 인증 때 창을 꺼내 보이려고
+
+
+def show_window(page) -> bool:
+    """화면 밖 창을 화면 안으로 꺼낸다(추가 인증처럼 사람이 해야 할 때) → 꺼냈는가."""
+    try:
+        cdp = page.context.new_cdp_session(page)
+        win = cdp.send("Browser.getWindowForTarget")
+        cdp.send("Browser.setWindowBounds", {"windowId": win["windowId"], "bounds": {
+            "left": 80, "top": 40, "width": 1400, "height": 950, "windowState": "normal"}})
+        page.bring_to_front()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def window_mode(need_screen: bool, visible: bool | None = None) -> str:
@@ -252,7 +266,9 @@ def launch_context(p, need_screen: bool = True, mode: str | None = None):
     chrome → msedge → 내장 Chromium 순으로 시도.
     need_screen: 영상 재생·화면 캡처처럼 진짜 창이 있어야 하는 작업인가(window_mode).
     """
+    global LAST_MODE
     mode = mode or window_mode(need_screen)
+    LAST_MODE = mode
     common = dict(
         user_data_dir=str(AUTH_DIR),
         **launch_args(mode),

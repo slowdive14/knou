@@ -269,3 +269,43 @@ def test_new_login_is_tried_first():
     import auth
     assert auth.LOGIN_WAYS[0].user == "#username_id"
     assert [w.name for w in auth.LOGIN_WAYS][1] == "(구)로그인"
+
+
+class _AuthPage:
+    """추가 인증 창이 n번 본 뒤 사라지는 가짜 페이지."""
+    def __init__(self, shows):
+        self.shows = shows
+
+    def query_selector(self, sel):
+        return None
+
+    def get_by_text(self, text, exact=False):
+        page = self
+
+        class _L:
+            @property
+            def first(self):
+                return self
+
+            def is_visible(self):
+                if page.shows > 0:
+                    page.shows -= 1
+                    return True
+                return False
+        return _L()
+
+    def wait_for_timeout(self, ms):
+        pass
+
+
+def test_extra_auth_waits_for_the_person_or_fails_without_a_window(monkeypatch):
+    import pytest
+
+    import recon
+    monkeypatch.setattr(auth, "EXTRA_AUTH_WAIT", 5)
+    monkeypatch.setattr(recon, "LAST_MODE", "visible")
+    assert auth.wait_extra_auth(_AuthPage(shows=4)) is True        # 떴다가 사람이 끝냄
+    assert auth.wait_extra_auth(_AuthPage(shows=0)) is False       # 안 뜸
+    monkeypatch.setattr(recon, "LAST_MODE", "headless")
+    with pytest.raises(auth.LoginFailed):
+        auth.wait_extra_auth(_AuthPage(shows=9))
