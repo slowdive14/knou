@@ -366,3 +366,7 @@ ul.repeat .toggle { margin-left: 4px; padding: 2px 10px; font-size: .9rem; }
 .lec-list li.no-note button { opacity: .6; }
 .lec-list li.no-note button[aria-current="true"] { opacity: 1; }
 .muted.small { font-size: .8rem; }
+
+/* 기록 탭: 다시 볼 개념 */
+ul.weak { list-style: none; padding-left: 0; display: grid; gap: 4px; }
+ul.weak li { display: flex; align-items: center; gap: 6px; }

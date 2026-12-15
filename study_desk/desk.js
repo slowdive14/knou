@@ -964,6 +964,29 @@ function viewStats(app) {
   const wrongBy = {};
   for (const a of all) if (!a.correct && a.concept) wrongBy[a.concept] = (wrongBy[a.concept] || 0) + 1;
   const repeat = Object.entries(wrongBy).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]);
+  // 개념 이해도 — 개념 카드의 '앎·헷갈림·모름'(데스크·대화 스킬에서 남긴 표시와 풀이 결과)
+  const LV = ["모름", "헷갈림", "앎"];
+  const lecCards = l => Object.values(CARDS).filter(c => c.lec === l.lec && isConceptCard(c));
+  const crow = LECS.filter(l => lecCards(l).length).map(l => {
+    const n = { 0: 0, 1: 0, 2: 0, none: 0 };
+    for (const c of lecCards(l)) { const lv = cardState(c.id).level; n[lv == null ? "none" : lv]++; }
+    return el("tr", {}, el("td", {}, `${l.lec}강 ${l.title}`), el("td", {}, String(n[2])),
+      el("td", {}, String(n[1])), el("td", {}, String(n[0])), el("td", {}, String(n.none)));
+  });
+  if (crow.length) {
+    page.append(el("h2", {}, "개념 이해도"), el("table", { class: "stats" },
+      el("thead", {}, el("tr", {}, ["강", "앎", "헷갈림", "모름", "안 봄"].map(h => el("th", {}, h)))),
+      el("tbody", {}, crow)));
+  }
+  // 다시 볼 개념 — 헷갈림·모름(모름 먼저), 누르면 그 카드로
+  const weak = Object.values(CARDS).filter(isConceptCard)
+    .map(c => ({ c, lv: cardState(c.id).level })).filter(x => x.lv === 0 || x.lv === 1)
+    .sort((a, b) => a.lv - b.lv || a.c.lec - b.c.lec);
+  page.append(el("h2", {}, "다시 볼 개념", el("span", { class: "count" }, `${weak.length}개 · 모름 먼저`)));
+  if (!weak.length) page.append(el("p", { class: "muted" }, "헷갈림·모름으로 남은 개념이 없습니다."));
+  else page.append(el("ul", { class: "weak" }, weak.map(({ c, lv }) => el("li", {},
+    el("span", { class: "chip " + (lv === 0 ? "warn" : "gray") }, LV[lv]), " ",
+    el("button", { onclick: () => openCard(c) }, `${c.lec}강 ${c.name}`)))));
   page.append(el("h2", {}, "반복해서 틀린 개념"));
   if (!repeat.length) page.append(el("p", { class: "muted" }, "아직 없습니다."));
   else page.append(el("ul", { class: "repeat" }, repeat.map(([id, n]) => {
