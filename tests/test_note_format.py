@@ -121,3 +121,11 @@ def test_to_obsidian_whole_note():
     assert "> [!info] 쉬운 정의\n> 스택은 쌓는 구조." in out
     assert "> [!note] 주요 문법\n> | 문법 | 설명 |" in out
     assert "#page=5|교재 p.5]]" in out
+
+
+def test_plain_field_labels_become_callouts_too():
+    """알고리즘 2강: 칸 이름을 굵게 없이 '- 쉬운 정의: …' 로 썼다 — 이것도 상자로."""
+    out = fields_to_callouts("- 쉬운 정의: 증명이다.\n- 왜 필요한가 / 어디에 쓰나: 쓸모.\n")
+    assert "> [!info] 쉬운 정의\n> 증명이다." in out
+    assert "> [!question] 왜 필요한가 / 어디에 쓰나\n> 쓸모." in out
+    assert fields_to_callouts("- 일반 목록: 그대로") == "- 일반 목록: 그대로"

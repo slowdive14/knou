@@ -39,6 +39,10 @@ _LABELS = "|".join(re.escape(k) for k, _ in CALLOUTS)
 _FIELD_RE = re.compile(
     r"^(?P<indent>)(?:[-*+]\s+)?\*\*(?P<label>(?:" + _LABELS + r")[^*]*?)\s*[:：]?\s*\*\*"
     r"\s*[:：]?\s*(?P<rest>.*)$")
+# 굵게 없이 쓴 칸: '- 쉬운 정의: …'(알고리즘 2강 — 지시문의 '굵게 쓰지 마라' 를 칸 이름에까지
+# 적용했다). 칸 이름 목록에 있는 것만, 쌍점이 있어야 한다. 맨 앞 줄만.
+_PLAIN_FIELD_RE = re.compile(
+    r"^(?P<indent>)(?:[-*+]\s+)?(?P<label>(?:" + _LABELS + r")[^:：*\n]{0,20}?)\s*[:：]\s*(?P<rest>.*)$")
 # 이름만 있는 줄: '**코드 포인트:**' (쌍점이 있어야 한다). 목록 속 '*   **네 단계**:'
 # 는 목록의 한 항목이라 상자로 빼지 않는다.
 _LABEL_ONLY_RE = re.compile(
@@ -121,7 +125,7 @@ def _sandwich_end(lines, j) -> int:
     k, seen = j, False
     while k < len(lines):
         ln = lines[k]
-        if _FIELD_RE.match(ln):
+        if _FIELD_RE.match(ln) or _PLAIN_FIELD_RE.match(ln):
             return k if seen else j
         if (_HEAD_RE.match(ln) or _FENCE_RE.match(ln) or _IMG_LINE_RE.match(ln)
                 or "🎬" in ln or ln.lstrip().startswith(">") or _is_label(ln)
@@ -160,7 +164,7 @@ def fields_to_callouts(md: str) -> str:
             out.append(ln)
             i += 1
             continue
-        m = None if code else _FIELD_RE.match(ln)
+        m = None if code else (_FIELD_RE.match(ln) or _PLAIN_FIELD_RE.match(ln))
         # 쌍점 없는 굵은 줄은 소제목일 수 있어 상자로 만들지 않는다
         lone = None if m or code else _is_label(ln)
         if not m and not lone:
@@ -177,7 +181,8 @@ def fields_to_callouts(md: str) -> str:
             nxt = lines[j]
             # 칸 안의 '*   **예시 (표)**:' 같은 목록 속 이름 줄은 칸에 함께 담고,
             # 맨 앞의 '**주요 문법**:' 같은 이름 줄에서는 새 상자를 연다
-            if (not nxt.strip() or _FIELD_RE.match(nxt) or _HEAD_RE.match(nxt)
+            if (not nxt.strip() or _FIELD_RE.match(nxt) or _PLAIN_FIELD_RE.match(nxt)
+                    or _HEAD_RE.match(nxt)
                     or _is_label(nxt) or _FENCE_RE.match(nxt) or nxt.lstrip().startswith(">")
                     or nxt.strip() in ("---", "***")):
                 break
