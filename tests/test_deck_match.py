@@ -327,3 +327,11 @@ def test_regular_candidates_fill_a_practice_with_few_scrolls(tmp_path):
                                _hashes(set(), n=3000), 3000)
     practice = [s for s in got if s.get("practice")]
     assert len(practice) >= 10
+
+
+def test_crop_follows_the_video_size():
+    """1280x720 이 아닌 영상(알고리즘 2강)도 자르게 — 고정 값이면 ffmpeg 가 -22 로 멈췄다."""
+    import deck_match as d
+    assert d.relative_crop("920:660:40:40") == \
+        "trunc(iw*920/1280/2)*2:trunc(ih*660/720/2)*2:iw*40/1280:ih*40/720"
+    assert d.relative_crop("이상한값") == "이상한값"

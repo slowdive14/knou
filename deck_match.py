@@ -100,6 +100,32 @@ def hamming(a: int, b: int) -> int:
     return bin(a ^ b).count("1")
 
 
+def relative_crop(crop: str, base_w: int = 1280, base_h: int = 720) -> str:
+    """'920:660:40:40'(1280x720 기준) → 영상 크기에 맞춰 비율로 자르는 ffmpeg 식.
+
+    알고리즘 2강처럼 1280x720 이 아닌 영상은 고정 값으로 자르면 ffmpeg 가
+    'Invalid argument'(-22) 로 프레임을 하나도 못 뽑았다.
+    """
+    try:
+        w, h, x, y = (int(v) for v in str(crop).split(":"))
+    except ValueError:
+        return crop
+    return (f"trunc(iw*{w}/{base_w}/2)*2:trunc(ih*{h}/{base_h}/2)*2:"
+            f"iw*{x}/{base_w}:ih*{y}/{base_h}")
+
+
+def probe_streams(url: str) -> str:
+    """영상의 스트림 요약(코덱·크기) 한 줄 — 프레임 추출이 실패했을 때 기록용."""
+    try:
+        r = run_hidden(["ffprobe", "-v", "error", "-show_entries",
+                        "stream=codec_type,codec_name,width,height", "-of", "compact",
+                        str(url)], capture_output=True, text=True, timeout=60)
+        return " / ".join(line.strip() for line in (r.stdout or "").splitlines() if line.strip()) \
+            or (r.stderr or "").strip()[-200:]
+    except Exception as e:  # noqa: BLE001
+        return f"(ffprobe 실패: {e})"
+
+
 def extract_frames(url: str, frames_dir: Path, crop: str,
                    timeout: float = 1800.0,
                    on_event=lambda m: None) -> int:
@@ -114,7 +140,7 @@ def extract_frames(url: str, frames_dir: Path, crop: str,
         FFMPEG, "-hide_banner", "-loglevel", "error",
         "-skip_frame", "nokey",
         "-i", str(url),
-        "-vf", f"crop={crop},fps=1",
+        "-vf", f"crop={relative_crop(crop)},fps=1",
         "-q:v", "3",
         str(frames_dir / "f_%06d.jpg"),
     ]
@@ -124,7 +150,8 @@ def extract_frames(url: str, frames_dir: Path, crop: str,
     n = len(list(frames_dir.glob("f_*.jpg")))
     on_event(f"프레임 추출: {n}장 ({dt:.0f}s, rc={r.returncode})")
     if r.returncode != 0 and n == 0:
-        on_event(f"ffmpeg stderr(tail): {(r.stderr or '')[-300:]}")
+        on_event(f"ffmpeg stderr(tail): {(r.stderr or '')[-800:]}")
+        on_event(f"영상 스트림: {probe_streams(url)}")
     return n
 
 
