@@ -419,16 +419,24 @@ function noteLink(lec, label, heading) {
   if (!l || !l.note_uri) return null;
   const card = heading ? Object.values(CARDS).find(c => c.lec === lec && c.name === heading) : null;
   const href = card && card.uri ? card.uri : l.note_uri;
-  return el("a", { class: "note-link no-print", href, onclick: card && card.uri ? e => jumpTwice(e, href) : null,
+  return el("a", { class: "note-link no-print", href, onclick: e => jumpTwice(e, href),
     title: card ? `옵시디언에서 ${l.lec}강 노트의 '${heading}' 소제목을 엽니다` : `옵시디언에서 ${l.lec}강 노트를 엽니다` }, label);
 }
 /* 그림이 많은 긴 노트를 처음 열면 옵시디언이 아직 그리지 않은 부분의 높이를 어림해
    소제목보다 조금 위·아래에 멈춘다(5강 '2. CSV와 JSON' 에서 확인). 노트가 그려진 뒤
    같은 링크를 한 번 더 보내면 정확히 그 소제목에 선다. */
-function jumpTwice(e, href) {
+/* 브라우저로 obsidian:// 링크를 보내면 보낼 때마다 'Obsidian 을 여시겠습니까?' 를 묻는다
+   — 두 번 보내니 두 번 물었다(사용자 불편). 데스크 서버가 있으면 서버가 옵시디언을 직접
+   연다(묻지 않음, 두 번 보내기도 서버가). 서버가 없으면(파일로 연 경우) 한 번만 보낸다. */
+async function jumpTwice(e, href) {
   e.preventDefault();
+  if (store.mode === "server") {
+    try {
+      const r = await fetch("api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uri: href }) });
+      if (r.ok) return;
+    } catch (err) { /* 아래로 */ }
+  }
   window.location.href = href;
-  setTimeout(() => { window.location.href = href; }, 1500);
 }
 function pairTable(p) {
   const cols = p.cols || [];

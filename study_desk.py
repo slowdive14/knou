@@ -866,9 +866,27 @@ def make_handler(root: Path, quiz_dir=None, jobs=None):
             ok, msg = jobs.start(lec)
             return self._json(200 if ok else 409, {"started": ok, "message": msg})
 
+        def _open(self, got):
+            """옵시디언 노트를 서버가 직접 연다 — 브라우저가 '여시겠습니까?' 를 묻지 않게.
+
+            긴 노트는 처음 열 때 소제목 근처에서 멈추므로 1.5초 뒤 한 번 더 보낸다.
+            obsidian://open 주소만 받는다.
+            """
+            import os
+            import threading
+            uri = str((got or {}).get("uri") or "") if isinstance(got, dict) else ""
+            if not uri.startswith("obsidian://open?"):
+                return self._json(400, {"error": "옵시디언 주소가 아닙니다"})
+            try:
+                os.startfile(uri)                     # noqa: S606 - 확인한 obsidian:// 주소만
+                threading.Timer(1.5, lambda: os.startfile(uri)).start()
+            except (OSError, AttributeError) as e:
+                return self._json(500, {"error": str(e)[:120]})
+            return self._json(200, {"opened": True})
+
         def do_POST(self):
             route = self.path.split("?")[0]
-            if route not in ("/api/events", "/api/note"):
+            if route not in ("/api/events", "/api/note", "/api/open"):
                 return self._json(404, {"error": "없는 주소"})
             # JSON 만 받는다 — 다른 사이트가 보내는 단순 요청을 막는다
             if "application/json" not in (self.headers.get("Content-Type") or ""):
@@ -882,6 +900,8 @@ def make_handler(root: Path, quiz_dir=None, jobs=None):
                 return self._json(400, {"error": "JSON 이 아닙니다"})
             if route == "/api/note":
                 return self._note(got)
+            if route == "/api/open":
+                return self._open(got)
             events = got if isinstance(got, list) else [got]
             saved = append_events(log_path, events)
             if saved:

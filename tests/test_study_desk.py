@@ -598,3 +598,32 @@ def test_the_server_starts_notes_only_for_lectures_without_one(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_the_server_opens_only_obsidian_links(tmp_path, monkeypatch):
+    """'Obsidian 을 여시겠습니까?' 를 두 번 묻지 않게 서버가 직접 연다 — obsidian:// 만."""
+    import os
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    opened = []
+    monkeypatch.setattr(os, "startfile", lambda u: opened.append(u), raising=False)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), sd.make_handler(tmp_path))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}/api/open"
+
+    def post(uri):
+        req = urllib.request.Request(base, data=json.dumps({"uri": uri}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            return urllib.request.urlopen(req).status
+        except urllib.error.HTTPError as e:
+            return e.code
+    try:
+        assert post("obsidian://open?path=x.md") == 200
+        assert post("C:/Windows/notepad.exe") == 400 and post("https://example.com") == 400
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert opened and set(opened) == {"obsidian://open?path=x.md"}   # 1.5초 뒤 한 번 더 올 수 있다
