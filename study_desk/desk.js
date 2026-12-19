@@ -35,11 +35,60 @@ function put(parent, ...kids) {
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
-/* 노트의 굵게·코드·목록만 살린다 */
+/* 노트의 굵게·코드·목록·표·수식을 살린다.
+   수식은 KaTeX(katex/ — 데스크와 함께 복사, 인터넷 없이)로 그린다. $$…$$ 는 가운데 줄로,
+   $…$ 는 글 사이에. KaTeX 를 못 불러오면 기호만 바꿔 글로 보인다. */
+const HOLD = [];
+const hold = h => `\u0000${HOLD.push(h) - 1}\u0000`;
+const unhold = s => s.replace(/\u0000(\d+)\u0000/g, (_m, i) => HOLD[+i]);
+const unesc = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+const TEX = { "\\to": "→", "\\rightarrow": "→", "\\leftarrow": "←", "\\le": "≤", "\\leq": "≤", "\\ge": "≥", "\\geq": "≥",
+  "\\neq": "≠", "\\ne": "≠", "\\times": "×", "\\cdot": "·", "\\lceil": "⌈", "\\rceil": "⌉", "\\log": "log", "\\infty": "∞",
+  "\\Theta": "Θ", "\\Omega": "Ω", "\\mu": "μ", "\\dots": "…", "\\quad": " " };
+function texPlain(body) {
+  return body.replace(/\\text\{([^}]*)\}/g, "$1").replace(/\\[a-zA-Z]+/g, w => TEX[w] ?? w.slice(1)).replace(/[{}]/g, "").trim();
+}
+/* body 는 esc 된 글 — KaTeX 에는 원래 글자로 넘긴다 */
+function mathHTML(body, display) {
+  const src = unesc(body).trim();
+  if (window.katex) {
+    try { return katex.renderToString(src, { displayMode: display, throwOnError: false, strict: "ignore", output: "htmlAndMathml" }); }
+    catch (e) { /* 아래로 */ }
+  }
+  return esc(texPlain(src));
+}
+function tex(s) {
+  return s.replace(/(?<![\\$])\$([^$\n]+?)\$(?!\$)/g, (_m, body) => hold(mathHTML(body, false)));
+}
+function inline(s) {
+  // 코드 안의 $ 는 수식이 아니다 — 코드를 먼저 떼어 둔다
+  s = String(s ?? "").replace(/`([^`]+)`/g, (_m, c) => hold("<code>" + c + "</code>"));
+  return unhold(tex(s).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/==([^=]+)==/g, "<mark>$1</mark>"));
+}
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/;
+const cells = row => row.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
 function md(text) {
-  const lines = esc(text).split("\n");
+  // 여러 줄에 걸친 $$…$$ 를 먼저 떼어 둔다
+  let src = esc(text).replace(/\$\$([\s\S]+?)\$\$/g, (_m, body) => "\n" + hold(`<div class="math-d">${mathHTML(body, true)}</div>`) + "\n");
+  const lines = src.split("\n");
   let html = "", inList = false;
-  for (const raw of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    if (TABLE_ROW.test(raw) && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
+      if (inList) { html += "</ul>"; inList = false; }
+      const head = cells(raw);
+      let t = "<table class=\"md\"><thead><tr>" + head.map(c => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>";
+      i += 2;
+      while (i < lines.length && TABLE_ROW.test(lines[i])) {
+        t += "<tr>" + cells(lines[i]).map(c => `<td>${inline(c)}</td>`).join("") + "</tr>";
+        i++;
+      }
+      i--;
+      html += t + "</tbody></table>";
+      continue;
+    }
     const m = raw.match(/^\s*(?:[*\-+]|\d+[.)])\s+(.*)$/);
     if (m) {
       if (!inList) { html += "<ul>"; inList = true; }
@@ -47,21 +96,11 @@ function md(text) {
       continue;
     }
     if (inList) { html += "</ul>"; inList = false; }
+    if (/^\s*\u0000\d+\u0000\s*$/.test(raw)) { html += raw.trim(); continue; }   // 가운데 수식 줄
     html += raw.trim() ? inline(raw) + "<br>" : "<br>";
   }
   if (inList) html += "</ul>";
-  return html.replace(/(<br>)+$/, "");
-}
-const TEX = { "\\to": "→", "\\rightarrow": "→", "\\leftarrow": "←", "\\le": "≤", "\\leq": "≤", "\\ge": "≥", "\\geq": "≥",
-  "\\neq": "≠", "\\times": "×", "\\cdot": "·", "\\lceil": "⌈", "\\rceil": "⌉", "\\log": "log", "\\infty": "∞" };
-/* 노트의 $수식$ — 기호만 바꿔 글로 보인다(수식 렌더러 없이) */
-function tex(s) {
-  return s.replace(/\$([^$\n]+)\$/g, (_m, body) =>
-    body.replace(/\\[a-zA-Z]+/g, w => TEX[w] ?? w.slice(1)).replace(/[{}]/g, "").replace(/\^/g, "^").trim());
-}
-function inline(s) {
-  return tex(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/==([^=]+)==/g, "<mark>$1</mark>");
+  return unhold(html.replace(/(<br>)+$/, "").replace(/(<br>){2,}/g, "<br><br>"));
 }
 function toast(msg) {
   const t = $("#toast");

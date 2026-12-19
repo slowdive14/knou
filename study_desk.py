@@ -544,6 +544,9 @@ def build(course: str, on_event=None) -> Path:
         encoding="utf-8")
     for name in ASSETS:
         shutil.copy2(ASSET_DIR / name, out / name)
+    # 수식 렌더러(KaTeX) — 인터넷 없이 그리도록 데스크 옆에 둔다
+    if (ASSET_DIR / "katex").is_dir():
+        shutil.copytree(ASSET_DIR / "katex", out / "katex", dirs_exist_ok=True)
     n_cards = sum(len(g["items"]) for lec in data["lectures"]
                   for g in lec["groups"])
     by_src: dict = {}
