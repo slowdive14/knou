@@ -636,3 +636,9 @@ def test_exam_questions_keep_double_answers_and_scope():
     assert out["answers"] == [3, 4] and out["off"] == "유전 알고리즘"
     plain = sd.from_bank({**q, "answer_nos": None, "off_scope": ""}, 3, "기출", [], 0)
     assert "answers" not in plain and "off" not in plain
+
+
+def test_exam_note_can_unlink_a_wrong_concept():
+    item = {"concept_id": "L01-03", "why": ""}
+    sd.add_exam_note(item, {"why": "큐입니다.", "notes": ["a", "b", "c", "d"], "concept": ""}, {"L01-03"})
+    assert item["concept_id"] == "" and item["why"] == "큐입니다."

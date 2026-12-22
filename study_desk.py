@@ -368,6 +368,8 @@ def add_exam_note(item: dict, note, card_ids: set) -> None:
     item["notes"] = notes + [""] * (4 - len(notes))
     if note.get("concept") in card_ids:
         item["concept_id"] = note["concept"]
+    elif note.get("concept") == "":
+        item["concept_id"] = ""        # 맞는 개념이 노트에 없다 — 비슷한 말로 이은 것을 끊는다
     item["verified"] = "학교 정답표 · 해설은 원본 시험지를 보고 작성"
     if note.get("flag"):
         # 화면이 '정답표 확인 필요' 제목을 달므로 같은 머리말은 뗀다
