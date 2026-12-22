@@ -627,3 +627,12 @@ def test_the_server_opens_only_obsidian_links(tmp_path, monkeypatch):
         srv.shutdown()
         srv.server_close()
     assert opened and set(opened) == {"obsidian://open?path=x.md"}   # 1.5초 뒤 한 번 더 올 수 있다
+
+
+def test_exam_questions_keep_double_answers_and_scope():
+    q = {"qid": "2010-1-44", "question": "몇 개인가?", "answer_no": 3, "answer_nos": [3, 4], "off_scope": "유전 알고리즘",
+         "options": [{"no": i, "text": str(i)} for i in range(1, 5)]}
+    out = sd.from_bank(q, 3, "기출", [], 0)
+    assert out["answers"] == [3, 4] and out["off"] == "유전 알고리즘"
+    plain = sd.from_bank({**q, "answer_nos": None, "off_scope": ""}, 3, "기출", [], 0)
+    assert "answers" not in plain and "off" not in plain

@@ -107,6 +107,11 @@ def from_bank(q: dict, lec: int, src: str, cards: list, n: int,
     }
     if not any(out["opt_imgs"]):
         del out["opt_imgs"]
+    many = [int(n) for n in q.get("answer_nos") or []]
+    if len(many) > 1:
+        out["answers"] = many                 # 복수 정답 — 어느 것을 골라도 맞다
+    if q.get("off_scope"):
+        out["off"] = str(q["off_scope"])      # 지금 강의에 없는 주제 — 강별 연습에서 뺀다
     return out
 
 

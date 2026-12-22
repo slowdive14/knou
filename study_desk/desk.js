@@ -123,6 +123,8 @@ const LEC = Object.fromEntries(LECS.map(l => [l.lec, l]));
 const CARDS = {};
 for (const l of LECS) for (const g of l.groups) for (const c of g.items) CARDS[c.id] = Object.assign(c, { lec: l.lec, practice: g.practice || g.explain, explain: !!g.explain });
 const QS = D.questions;
+/* off: 지금 강의록에 없는 주제(옛 시험 범위) — 강별 연습·세트에서는 빼고 회차 실전에만 표시를 달아 낸다 */
+const ON = QS.filter(q => !q.off);
 const Q = Object.fromEntries(QS.map(q => [q.id, q]));
 const QS_BY_CARD = {};
 for (const q of QS) if (q.concept_id) (QS_BY_CARD[q.concept_id] ||= []).push(q.id);
@@ -170,10 +172,13 @@ function lastAttempt(qid) {
   return last;
 }
 function attemptCount(qid) { return store.events.filter(e => e.t === "attempt" && e.qid === qid).length; }
+/* 복수 정답(정답표에 ③④ 처럼 둘)은 어느 것을 골라도 맞다 */
+const isRight = (q, n) => (q.answers || [q.answer]).includes(n);
+const answerMark = q => (q.answers || [q.answer]).map(n => CIRCLED[n - 1]).join("·");
 async function recordAttempt(q, chosen, unsure, extra = {}) {
   const ev = {
     t: "attempt", qid: q.id, lec: q.lec, src: q.src, kind: q.kind, concept: q.concept_id || "",
-    chosen, answer: q.answer, correct: chosen === q.answer, unsure: !!unsure,
+    chosen, answer: q.answer, correct: isRight(q, chosen), unsure: !!unsure,
     round: extra.round || "연습", num: extra.num || 0, date: today(), at: Date.now(),
   };
   await addEvents([ev]);
@@ -401,7 +406,7 @@ async function makeNote(lec) {
   render();
 }
 function fillEmptyLecture(body, l) {
-  const nq = QS.filter(q => q.lec === l.lec).length;
+  const nq = ON.filter(q => q.lec === l.lec).length;
   const busy = noteJob.running;
   body.append(el("div", { class: "lec-head" },
       el("h1", {}, `${l.lec}강 ${l.title}`),
@@ -418,11 +423,11 @@ function fillLecture(body, l) {
   if (l.no_note) return fillEmptyLecture(body, l);
   const concepts = [], practice = [], explain = [];
   for (const g of l.groups) for (const c of g.items) (g.practice ? practice : g.explain ? explain : concepts).push(c);
-  const nq = QS.filter(q => q.lec === l.lec).length;
+  const nq = ON.filter(q => q.lec === l.lec).length;
   body.append(el("div", { class: "lec-head" },
     el("h1", {}, `${l.lec}강 ${l.title}`),
     el("p", {}, `개념 ${concepts.filter(isConceptCard).length}개 · 실습 ${practice.length}개 · 문항 ${nq}개`
-      + (QS.some(q => q.lec === l.lec && q.src === "기출") ? ` (기출 ${QS.filter(q => q.lec === l.lec && q.src === "기출").length})` : ""))),
+      + (ON.some(q => q.lec === l.lec && q.src === "기출") ? ` (기출 ${ON.filter(q => q.lec === l.lec && q.src === "기출").length})` : ""))),
     el("div", { class: "row no-print", style: "margin-top:8px" },
       el("button", { class: "primary", onclick: () => startPractice({ lec: l.lec }) }, `이 강 문제 풀기 (${nq})`),
       el("button", { onclick: () => go("set", { setLecs: [l.lec] }) }, "이 강으로 세트 만들기"),
@@ -552,7 +557,7 @@ function startPractice({ lec, ids } = {}) {
 function filtered() {
   if (practiceList) return practiceList.map(id => Q[id]).filter(Boolean);
   const f = ui.pf;
-  return QS.filter(q => {
+  return ON.filter(q => {
     if (f.lec !== "all" && String(q.lec) !== f.lec) return false;
     if (f.src !== "all" && q.src !== f.src) return false;
     if (f.kind !== "all" && q.kind !== f.kind) return false;
@@ -617,11 +622,12 @@ function qMeta(q) {
     q.verified && q.verified.startsWith("AI 풀이") ? el("span", { class: "chip warn" }, q.verified) : null,
     q.verified === "직접 고친 답" ? el("span", { class: "chip gray", title: "AI 가 정한 답을 직접 고쳤습니다" }, "직접 고친 답") : null,
     q.flag ? el("span", { class: "chip warn", title: q.flag }, "정답표 확인 필요") : null,
+    q.off ? el("span", { class: "chip warn", title: `지금 강의록에 나오지 않는 주제입니다(${q.off})` }, "지금 강의에 없는 내용") : null,
     n ? el("span", { class: "chip " + (last.correct ? "" : "warn") }, `${n}번 풂 · 지난번 ${last.correct ? "맞음" : "틀림"}`) : el("span", { class: "chip gray" }, "처음"));
 }
 /* 기출은 원본 시험지 조각으로만 낸다 — 옮겨 적은 글은 틀릴 수 있다(㉠→⑦, 빠진 보기) */
 function qTitle(q) {
-  return q.src === "기출" && q.no ? `${q.exam} ${q.no}번` : q.stem;
+  return q.src === "기출" && q.no ? `${q.exam} ${q.no}번${q.off ? " · 지금 강의에 없는 내용" : ""}` : q.stem;
 }
 function sheetImg(q) {
   return el("img", { class: "q-img sheet", src: "img/" + q.sheet_img, alt: "원본 시험지 " + qTitle(q),
@@ -656,7 +662,7 @@ function drawQuestion(left, right, q) {
   q.options.forEach((text, i) => {
     const n = i + 1;
     const cls = ["opt"];
-    if (shown) { cls.push("locked"); if (n === q.answer) cls.push("correct"); else if (n === shown.chosen) cls.push("wrong"); }
+    if (shown) { cls.push("locked"); if (isRight(q, n)) cls.push("correct"); else if (n === shown.chosen) cls.push("wrong"); }
     opts.append(el("button", { class: cls.join(" "), onclick: () => choose(q, n), "aria-label": `${n}번` },
       el("span", { class: "no" }, CIRCLED[i]), nums ? null : el("span", { class: "tx", html: inline(esc(text)) }),
       nums ? null : optImg(q, i)));
@@ -680,10 +686,10 @@ async function choose(q, n) {
 }
 function feedback(q, chosen) {
   const box = el("div", {});
-  const ok = chosen === q.answer;
+  const ok = isRight(q, chosen);
   box.append(el("div", { class: "result " + (ok ? "ok" : "no") },
     ok ? "맞았어요" : "틀렸어요",
-    el("small", {}, `정답 ${CIRCLED[q.answer - 1]}` + (ok ? "" : ` · 고른 답 ${CIRCLED[chosen - 1]}`))));
+    el("small", {}, `정답 ${answerMark(q)}` + (ok ? "" : ` · 고른 답 ${CIRCLED[chosen - 1]}`))));
   if (q.flag) box.append(el("div", { class: "field confuse" }, el("b", {}, "정답표 확인 필요"), el("div", { html: md(q.flag) })));
   if (!ok && q.notes && q.notes[chosen - 1]) box.append(el("div", { class: "field confuse" }, el("b", {}, "고른 보기는"), el("div", { html: md(q.notes[chosen - 1]) })));
   if (q.why) box.append(el("h3", { class: "sub" }, "해설"), el("div", { html: md(q.why) }));
@@ -733,10 +739,10 @@ function parseAnswers(text, n) {
 }
 function canShuffle(q) {
   // O/X 는 O 가 먼저 오게 둔다
-  return !q.options.some(t => /[①-④]|모두|위의/.test(t)) && !q.sheet_img && q.options.join() !== "O,X";
+  return !q.options.some(t => /[①-④]|모두|위의/.test(t)) && !q.sheet_img && !q.answers && q.options.join() !== "O,X";
 }
 function buildSet({ lecs, count, srcs, freshFirst }) {
-  const pool = QS.filter(q => lecs.includes(q.lec) && srcs.includes(q.src) && q.answer >= 1);
+  const pool = ON.filter(q => lecs.includes(q.lec) && srcs.includes(q.src) && q.answer >= 1);
   const fresh = q => !lastAttempt(q.id);
   const order = arr => freshFirst ? [...shuffle(arr.filter(fresh)), ...shuffle(arr.filter(q => !fresh(q)))] : shuffle(arr);
   const code = order(pool.filter(q => q.kind === "code")), con = order(pool.filter(q => q.kind !== "code"));
@@ -812,7 +818,7 @@ function setSetup(page) {
   const chosen = new Set(ui.setLecs || []);
   const grid = el("div", { class: "lec-grid" });
   for (const l of LECS) {
-    const n = QS.filter(q => q.lec === l.lec).length;
+    const n = ON.filter(q => q.lec === l.lec).length;
     const cb = el("input", { type: "checkbox", value: l.lec, checked: chosen.has(l.lec), "aria-label": `${l.lec}강 ${l.title}` });
     grid.append(el("label", {}, cb, `${l.lec}강 ${l.title}`, el("span", { class: "muted" }, ` (${n})`)));
   }
@@ -874,7 +880,7 @@ function answerBox(part, start) {
         part.result = part.items.map((it, i) => {
           const a = r.answers[i], q = Q[it.qid];
           const chosenOrig = it.perm[a.chosen - 1] + 1;   // 섞기 전 보기 번호
-          const correct = a.chosen === it.answer;
+          const correct = q.answers ? isRight(q, chosenOrig) : a.chosen === it.answer;
           evs.push({
             t: "attempt", qid: q.id, lec: q.lec, src: q.src, kind: q.kind, concept: q.concept_id || "",
             chosen: chosenOrig, answer: q.answer, correct, unsure: a.unsure,
@@ -908,7 +914,7 @@ function setResult(part, start) {
     const orig = it.perm[r.chosen - 1];
     const c = CARDS[q.concept_id];
     box.append(el("div", { class: "wrong-item" },
-      el("h4", {}, `${no(i)}번 · 정답 ${CIRCLED[it.answer - 1]} · 고른 답 ${CIRCLED[r.chosen - 1]}${r.unsure ? " (?)" : ""}`),
+      el("h4", {}, `${no(i)}번 · 정답 ${q.answers ? answerMark(q) : CIRCLED[it.answer - 1]} · 고른 답 ${CIRCLED[r.chosen - 1]}${r.unsure ? " (?)" : ""}`),
       q.sheet_img ? sheetImg(q) : null,
       q.flag ? el("div", { class: "field confuse" }, el("b", {}, "정답표 확인 필요"), el("div", { html: md(q.flag) })) : null,
       q.notes && q.notes[orig] ? el("div", { class: "field confuse" }, el("b", {}, "고른 보기는"), el("div", { html: md(q.notes[orig]) })) : null,
@@ -989,7 +995,7 @@ function viewStats(app) {
   const rows = LECS.map(l => {
     const a = all.filter(x => x.lec === l.lec);
     const k = a.filter(x => x.kind === "code"), c = a.filter(x => x.kind !== "code");
-    const n = QS.filter(q => q.lec === l.lec).length;
+    const n = ON.filter(q => q.lec === l.lec).length;
     return el("tr", {}, el("td", {}, `${l.lec}강 ${l.title}`), el("td", {}, `${new Set(a.map(x => x.qid)).size}/${n}`),
       el("td", {}, pct(a.filter(x => x.correct).length, a.length)),
       el("td", {}, pct(c.filter(x => x.correct).length, c.length)),
