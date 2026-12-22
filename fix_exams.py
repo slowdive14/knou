@@ -129,7 +129,8 @@ def crop_missing(course=None, year=None, redo=False) -> int:
             continue
         _log(f"■ {c} {d.get('name')} — 원본 그림이 없는 {len(todo)}문항")
         shutil.copy2(p, backup / p.name)
-        pages = rg.question_boxes(client, got[0], _log)
+        pages = rg.question_boxes(client, got[0], _log,
+                                  nos=[lint.q_no(q) for q in d.get("questions") or []])
         cut = 0
         for q in todo:
             png, _where = rg.crop_question(got[0], pages, lint.q_no(q))

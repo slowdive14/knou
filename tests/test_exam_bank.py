@@ -405,3 +405,15 @@ def test_formulas_do_not_drop_the_whole_page():
 def test_missing_numbers():
     import exam_bank as eb
     assert eb.missing_numbers([{"qid": "2019-1-01"}, {"qid": "2019-1-03"}], 4) == [2, 4]
+    assert eb.missing_numbers([{"qid": f"2010-1-{n}"} for n in range(36, 71)], 35) == []
+    assert eb.missing_numbers([{"qid": f"2010-1-{n}"} for n in range(37, 71)], 35) == [36]
+
+
+def test_missing_first_question_does_not_shift_the_answers():
+    """1번(보기가 그림)을 놓치자 정답 31개가 한 칸씩 밀렸다(알고리즘 2015-1)."""
+    import exam_bank as eb
+    qs = [{"qid": f"2015-1-{n:02d}", "options": []} for n in range(2, 6)]
+    assert eb.expected_count(qs) == 5
+    out, _w = eb.attach_answers(qs, [4, 1, 2, 3, 1])
+    assert [q["answer_no"] for q in out] == [1, 2, 3, 1]
+    assert eb.valid_question({"no": 1, "question": "것은?", "options": [{"no": i, "text": ""} for i in (1, 2, 3, 4)]})

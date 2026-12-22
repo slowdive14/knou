@@ -211,6 +211,23 @@ def question_no(q) -> int:
     return int(m.group(1)) if m else 0
 
 
+# 과목이 시작하는 번호 — 한 시험지에 25·35문항 과목이 두 셋 묶인다
+SUBJECT_STARTS = (1, 26, 36, 51, 61, 71)
+
+
+def first_number(nos) -> int:
+    """이 과목의 첫 문항 번호. 앞의 한두 문항을 놓쳤으면 원래 시작 번호로 되돌린다.
+
+    알고리즘 2015-1: 1번(보기가 그림)을 놓쳐 2번부터로 세는 바람에 정답 31개가
+    한 칸씩 밀렸다.
+    """
+    low = min(nos)
+    for st in SUBJECT_STARTS:
+        if 0 <= low - st <= 3:
+            return st
+    return low
+
+
 def answer_slots(questions, answers) -> list:
     """문항마다 정답표의 몇 번째 칸을 볼지 → [칸 번호 또는 None].
 
@@ -225,9 +242,9 @@ def answer_slots(questions, answers) -> list:
     nos = [question_no(q) for q in qs]
     if not qs or not ans or not all(nos):
         return []
-    if max(nos) - min(nos) + 1 != len(ans):
+    base = first_number(nos)
+    if max(nos) - base + 1 != len(ans):
         return []
-    base = min(nos)
     return [n - base for n in nos]
 
 
@@ -387,7 +404,7 @@ def expected_count(questions) -> int:
     nos = [question_no(q) for q in (questions or []) if question_no(q)]
     if not nos:
         return len(questions or []) or DEFAULT_EXPECT
-    return max(max(nos) - min(nos) + 1, len(questions))
+    return max(max(nos) - first_number(nos) + 1, len(questions))
 
 
 def answers_from_hwp(path, course: str, expect: int = DEFAULT_EXPECT) -> list:
@@ -466,14 +483,12 @@ PAGE_TRIES = 3          # 한 쪽에서 문항을 하나도 못 읽으면 다시
 
 
 def missing_numbers(questions, want: int) -> list:
-    """1..want 가운데 읽지 못한 문항 번호."""
-    have = set()
-    for q in questions or []:
-        try:
-            have.add(int(str(q.get("qid") or "").rsplit("-", 1)[-1]))
-        except ValueError:
-            continue
-    return [n for n in range(1, int(want or 0) + 1) if n not in have]
+    """시험지 번호로 want 개 가운데 읽지 못한 번호(36~70번 과목도)."""
+    have = {question_no(q) for q in questions or []} - {0}
+    if not have:
+        return list(range(1, int(want or 0) + 1))
+    start = first_number(have)
+    return [n for n in range(start, start + int(want or 0)) if n not in have]
 
 
 def valid_question(q) -> bool:
@@ -487,6 +502,8 @@ def valid_question(q) -> bool:
     if not str(q.get("question") or "").strip():
         return False
     opts = q.get("options") or []
+    if len(opts) == 4 and not any(str(o.get("text") or "").strip() for o in opts):
+        return True             # 보기가 모두 그림 — 원본 그림으로 푼다(버리면 정답이 밀린다)
     return len(opts) >= 2 and all(str(o.get("text") or "").strip() for o in opts)
 
 

@@ -210,7 +210,23 @@ def _load_cache(pdf) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def question_boxes(client, pdf, on_event=None) -> dict:
+def pages_with_gaps(pages: dict, nos) -> list:
+    """nos 가운데 자리를 못 찾은 번호가 있을 법한 쪽 — 앞뒤 번호가 있는 쪽."""
+    found = {n: pg for pg, v in pages.items() for n in v.get("q") or {}}
+    out = set()
+    for n in nos or []:
+        if n in found:
+            continue
+        after = [m for m in found if m > n]
+        before = [m for m in found if m < n]
+        if after:
+            out.add(found[min(after)])
+        if before:
+            out.add(found[max(before)])
+    return sorted(out)
+
+
+def question_boxes(client, pdf, on_event=None, nos=None) -> dict:
     """시험지의 {쪽: {"q": {번호: 네모}, "shared": [(lo, hi, 네모)]}} (쪽 좌표).
 
     AI 가 찾은 것은 시험지 옆 문항자리.json 에 적어 두고 다시 쓴다.
@@ -239,6 +255,8 @@ def question_boxes(client, pdf, on_event=None) -> dict:
         # 그대로 두면 그 쪽 문항은 영영 자를 수 없다(자료구조 2018-2 2·3쪽).
         todo = [i for i in range(doc.page_count)
                 if not (out.get(i) or {}).get("q")]
+        # 있어야 할 번호(nos)를 못 찾은 쪽은 한 번 더 묻고 찾은 것을 보탠다
+        todo += [i for i in pages_with_gaps(out, nos) if i not in todo]
         for i in todo:
             w, h = doc[i].rect.width, doc[i].rect.height
             img = render_page(pdf, i, 2.0, fmt="png")
@@ -250,14 +268,15 @@ def question_boxes(client, pdf, on_event=None) -> dict:
                 items = ef.parse_boxes(_resp_text(resp))
             except Exception:  # noqa: BLE001 - 한 쪽 실패가 전체를 막지 않게
                 items = []
-            page = {"q": {}, "shared": []}
+            page = out.get(i) or {"q": {}, "shared": []}
             for it in items:
                 box = ef.scale_box(it["box"], w, h)
                 if not box:
                     continue
                 if len(it["nos"]) == 1:
                     page["q"].setdefault(it["nos"][0], box)
-                else:
+                elif not any(a == it["nos"][0] and b == it["nos"][-1]
+                             for a, b, _c in page["shared"]):
                     page["shared"].append((it["nos"][0], it["nos"][-1], box))
             out[i] = page
     if todo:
