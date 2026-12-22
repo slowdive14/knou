@@ -429,6 +429,22 @@ QUESTION_PROMPT = """이 이미지는 한국방송통신대학교 '{course}' 기
 JSON 배열만 출력하라. 설명·코드펜스 없이."""
 
 
+# 수식 명령 — JSON 글자 안에 '\\frac' 대신 '\frac' 으로 오면 앞 글자가 \f(쪽 넘김)로
+# 읽혀 글자가 깨지거나(\times → 탭+imes), \Theta 처럼 통째로 해석에 실패한다.
+_TEX_ESC_RE = re.compile(
+    r"(?<!\\)\\(?=(?:frac|dfrac|tfrac|forall|flat|theta|times|text|tau|tan|to|top|triangle|"
+    r"beta|begin|bar|binom|big|bmod|bot|bullet|neq|ne|nu|not|nabla|neg|ni|"
+    r"rho|right|rightarrow|rfloor|rceil|rangle|rm)(?![a-z]))")
+_BAD_ESC_RE = re.compile(r'(?<!\\)((?:\\\\)*)\\(?!["\\/bfnrtu])|(?<!\\)((?:\\\\)*)\\u(?![0-9a-fA-F]{4})')
+
+
+def _fix_tex_escapes(s: str) -> str:
+    """JSON 글 안의 홑 역슬래시 수식 명령을 겹 역슬래시로 고친다."""
+    s = _TEX_ESC_RE.sub(r"\\\\", s)
+    return _BAD_ESC_RE.sub(
+        lambda m: (m.group(1) or m.group(2) or "") + "\\\\" + ("u" if m.group(0).endswith("u") else ""), s)
+
+
 def _clean_json(raw) -> list:
     """모델 응답에서 JSON 배열을 건져낸다(코드펜스·잡말 제거)."""
     s = str(raw or "").strip()
@@ -440,10 +456,24 @@ def _clean_json(raw) -> list:
         if i >= 0 and j > i:
             s = s[i:j + 1]
     try:
-        data = json.loads(s)
+        data = json.loads(_fix_tex_escapes(s), strict=False)
     except (ValueError, TypeError):
         return []
     return data if isinstance(data, list) else []
+
+
+PAGE_TRIES = 3          # 한 쪽에서 문항을 하나도 못 읽으면 다시 묻는 횟수
+
+
+def missing_numbers(questions, want: int) -> list:
+    """1..want 가운데 읽지 못한 문항 번호."""
+    have = set()
+    for q in questions or []:
+        try:
+            have.add(int(str(q.get("qid") or "").rsplit("-", 1)[-1]))
+        except ValueError:
+            continue
+    return [n for n in range(1, int(want or 0) + 1) if n not in have]
 
 
 def valid_question(q) -> bool:
@@ -487,16 +517,23 @@ def extract_questions(client, pdf_path, course: str, year: int, term: int,
             continue
         parts = [types.Part.from_bytes(data=img, mime_type="image/png"),
                  QUESTION_PROMPT.format(course=course)]
-        try:
-            # 모델이 붐비면 다음 모델로 넘어간다(summarize.generate).
-            resp = generate(
-                client, parts, model=model, on_event=on_event,
-                config=types.GenerateContentConfig(
-                    max_output_tokens=MAX_OUTPUT_TOKENS))
-            page_items = _clean_json(_resp_text(resp))
-        except Exception as e:  # noqa: BLE001 - 한 쪽 실패가 전체를 막지 않게
-            on_event(f"  {i + 1}쪽: 읽기 실패 — {str(e)[:100]}")
-            continue
+        page_items: list = []
+        for attempt in range(PAGE_TRIES):
+            try:
+                # 모델이 붐비면 다음 모델로 넘어간다(summarize.generate).
+                resp = generate(
+                    client, parts, model=model, on_event=on_event,
+                    config=types.GenerateContentConfig(
+                        max_output_tokens=MAX_OUTPUT_TOKENS))
+                page_items = _clean_json(_resp_text(resp))
+            except Exception as e:  # noqa: BLE001 - 한 쪽 실패가 전체를 막지 않게
+                on_event(f"  {i + 1}쪽: 읽기 실패 — {str(e)[:100]}")
+                break
+            if page_items:
+                break
+            if attempt + 1 < PAGE_TRIES:
+                on_event(f"  {i + 1}쪽: 문항을 읽지 못해 다시 묻습니다"
+                         f"({attempt + 2}/{PAGE_TRIES})")
         on_event(f"  {i + 1}/{total}쪽: 문항 {len(page_items)}개")
         got.extend(page_items)
     return normalize_questions(got, year, term)

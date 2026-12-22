@@ -31,6 +31,8 @@ TOP_PAD = 6.0                   # 문항 위로 더 둘 폭(pt)
 NEXT_GAP = 3.0                  # 다음 문항 바로 위에서 멈출 폭(pt)
 BOTTOM_PAD = 30.0               # 단의 마지막 문항 아래로 더 볼 폭(pt)
 FLOOR_PAD = 8.0                 # 본문 마지막 네모 아래로 더 볼 폭(pt) — 꼬리말 앞까지
+SUBJECT_PAGE = 0.17             # 왼쪽 단 첫 문항이 이보다 아래면 과목이 시작하는 쪽(높이 비율)
+SHEET_HEAD = 0.115              # 그런 쪽의 머리글 표가 끝나는 자리(높이 비율)
 CONTINUE_GAP = 20.0             # 다음 단 첫 문항이 이만큼 내려와 있으면 앞 문항이 넘어온 것(pt)
 # 고쳐 쓰면 함께 버리는 것 — 틀린 문항을 두고 만든 것이다
 STALE_KEYS = ("explanation", "chat")
@@ -333,6 +335,12 @@ def continuation(no, pages: dict, page_no: int, width: float, height: float):
     if not mine:
         return None
     start = body_limits(pages, height)[0]
+    # 과목이 시작하는 쪽은 맨 위에 머리글 표(학과·학번·감독관)가 있다 — 그 자리를
+    # 넘어온 보기로 보고 붙였다(알고리즘 2019-1 9번). 왼쪽 단 첫 문항이 과목 안내
+    # 상자만큼 내려와 있으면 그런 쪽이다.
+    left = _tops(nxt, width, 0)
+    if ncol == 1 and left and min(left) > SUBJECT_PAGE * height:
+        start = max(start, SHEET_HEAD * height)
     first = min(mine)
     if first - start < CONTINUE_GAP:
         return None

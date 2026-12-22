@@ -270,12 +270,21 @@ def build_from_pdf(client, pdf, ans_path, quiz_dir: Path, work: Path,
     # 정답을 몇 개 읽을지는 시험지가 정한다(과목마다 문항 수가 다르다)
     want = eb.expected_count(questions)
     answers = eb.answers_from_hwp(ans_path, name, want) if ans_path else []
+    # 한 쪽이 통째로 빠진 회차를 다 된 것처럼 저장하지 않는다(알고리즘 2019-1 의 1~15번)
+    gone = eb.missing_numbers(questions, max(want, len(answers)))
+    if len(gone) >= 3:
+        why = f"{len(gone)}문항을 읽지 못함({', '.join(map(str, gone[:12]))}번)"
+        log(f"  ⚠️ {why} — 저장하지 않습니다. 다시 돌려 주세요")
+        return {"title": title, "ok": False, "why": why}
+    if gone:
+        log(f"  ⚠️ 읽지 못한 문항: {', '.join(map(str, gone))}번")
     questions, warn = eb.attach_answers(questions, answers)
     for w in warn:
         log(f"  ⚠️ {w}")
 
     bank = eb.make_bank(name, year, term, questions)
     out = quiz_dir / eb.bank_filename(name, year, term)
+    out.parent.mkdir(parents=True, exist_ok=True)     # 새 학기 폴더에는 퀴즈 폴더가 없다
     out.write_text(json.dumps(bank, ensure_ascii=False, indent=1),
                    encoding="utf-8")
     scored = sum(1 for q in questions if q.get("answer_no"))

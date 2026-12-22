@@ -391,3 +391,17 @@ def test_the_expected_count_falls_back_to_the_tally():
     from exam_bank import expected_count, DEFAULT_EXPECT
     assert expected_count([{"qid": "이름없음"}] * 4) == 4
     assert expected_count([]) == DEFAULT_EXPECT
+
+
+def test_formulas_do_not_drop_the_whole_page():
+    r"""\Theta·\frac 이 든 응답이 통째로 버려져 1~15번이 사라졌다(알고리즘 2019-1)."""
+    import exam_bank as eb
+    raw = r'[{"no": 6, "question": "성능은? $\Theta(n)$ $\frac{n}{2}$ $a \times b$", "x": "줄\n바꿈 \\log n"}]'
+    got = eb._clean_json(raw)
+    assert got and got[0]["question"] == r"성능은? $\Theta(n)$ $\frac{n}{2}$ $a \times b$"
+    assert got[0]["x"] == "줄\n바꿈 \\log n"
+
+
+def test_missing_numbers():
+    import exam_bank as eb
+    assert eb.missing_numbers([{"qid": "2019-1-01"}, {"qid": "2019-1-03"}], 4) == [2, 4]
